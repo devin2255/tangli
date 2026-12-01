@@ -70,7 +70,9 @@ async function publish({ executable, directory, unpackedAsar, notesFile, version
   const execute = adapters.run || run, pollDelay = adapters.pollDelayMs ?? 1500;
   const tag = `v${version}`, head = execute("git", ["rev-parse", "HEAD"]);
   if (head !== execute("git", ["rev-parse", `${tag}^{commit}`])) throw new Error("当前代码与版本标签不一致");
-  const slug = new URL(settings.repository).pathname.slice(1);
+  // Installed versions still validate mirror URLs under the original repository name.
+  // Use the current Actions repository for release uploads and compatibility-feed writes.
+  const slug = process.env.GITHUB_REPOSITORY || new URL(settings.repository).pathname.slice(1);
   const gh = (args, input) => execute("gh", args, input);
   const api = (suffix) => JSON.parse(gh(["api", `repos/${slug}/${suffix}`]));
   const findRelease = () => api("releases?per_page=100").find((item) => item.tag_name === tag);
@@ -133,7 +135,7 @@ async function publish({ executable, directory, unpackedAsar, notesFile, version
     gh(["api", "--method", "PUT", `repos/${slug}/contents/${legacyPath}`, "--input", "-"], input);
   }
   console.log(JSON.stringify({ ok: true, version, assets: expected.length, legacyUpdated: needsUpdate,
-    releaseURL: `${settings.repository}/releases/tag/${tag}` }));
+    releaseURL: `https://github.com/${slug}/releases/tag/${tag}` }));
 }
 
 async function main() {

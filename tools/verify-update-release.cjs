@@ -57,13 +57,14 @@ function equivalentFile(name, left, right) {
 function verifyEmbedded({ executable, unpackedAsar, version, repoRoot }) {
   // Check the app.asar actually inside the portable EXE, including every file.
   // A recovered CI build can differ from a local checkout only in line endings.
-  const result = spawnSync(require("7zip-bin").path7za, ["x", "-so", executable, "resources/app.asar"],
-    { encoding: null, maxBuffer: 512 * 1024 * 1024, timeout: 180000, windowsHide: true });
-  if (result.error || result.status !== 0 || !result.stdout) throw new Error("无法检查 EXE 中的应用内容");
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "tangli-verify-asar-"));
-  const embedded = path.join(temp, "app.asar");
+  const embedded = path.join(temp, "resources", "app.asar");
   try {
-    fs.writeFileSync(embedded, result.stdout, { flag: "wx" });
+    // Electron reads unpacked worker scripts from the sibling directory.
+    const result = spawnSync(require("7zip-bin").path7za,
+      ["x", `-o${temp}`, executable, "resources/app.asar", "resources/app.asar.unpacked"],
+      { timeout: 180000, windowsHide: true });
+    if (result.error || result.status !== 0 || !fs.existsSync(embedded)) throw new Error("无法检查 EXE 中的应用内容");
     const files = (archive) => asar.listPackage(archive).map((entry) => entry.replace(/^[/\\]+/, ""))
       .filter((entry) => {
         const stat = asar.statFile(archive, entry);
@@ -86,8 +87,7 @@ function verifyEmbedded({ executable, unpackedAsar, version, repoRoot }) {
       }
     }
   } finally {
-    try { fs.unlinkSync(embedded); } catch (_) { /* Temporary file will be cleaned by the OS. */ }
-    try { fs.rmdirSync(temp); } catch (_) { /* Temporary directory will be cleaned by the OS. */ }
+    fs.rmSync(temp, { recursive: true, force: true });
   }
 }
 

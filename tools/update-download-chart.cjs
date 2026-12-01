@@ -50,8 +50,7 @@ function renderChart(history) {
       ${grid}
       ${ticks}
     </g>
-    ${points.length > 1 ? `<polyline points="${line}" fill="none" stroke="#79e1bb" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>` : ""}
-    <circle cx="${markerX}" cy="${markerY}" r="4.5" fill="#79e1bb" stroke="#102c31" stroke-width="2"/>
+${points.length > 1 ? `    <polyline points="${line}" fill="none" stroke="#79e1bb" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>\n` : ""}    <circle cx="${markerX}" cy="${markerY}" r="4.5" fill="#79e1bb" stroke="#102c31" stroke-width="2"/>
     <text x="32" y="274" fill="#9dbcb9" font-size="12">${points.length === 1 ? "已记录首个采样点" : "最近 90 天内的采样记录"}</text>
   </g>
 </svg>
