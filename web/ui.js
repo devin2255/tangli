@@ -52,6 +52,7 @@
   let musicOverride = "auto";
   let systemMusicPlaying = false;
   const rhythmKey = "bitan.music.rhythm";
+  const fishInfoKey = "bitan.fish.info";
   let rhythmEnabled = true;
   try { rhythmEnabled = localStorage.getItem(rhythmKey) !== "0"; } catch (_) { /* Use the default. */ }
   function setRhythmEnabled(value) {
@@ -812,6 +813,11 @@
     $("btn-fish").addEventListener("click", openFishSettings);
     $("boss-visible").addEventListener("change", () => Pond.setBossVisible($("boss-visible").checked));
     $("friend-visible").addEventListener("change", () => Pond.setFriendVisible($("friend-visible").checked));
+    $("fish-info").addEventListener("change", (event) => {
+      const enabled = event.target.checked;
+      Pond.setFishInfoVisible(enabled);
+      try { localStorage.setItem(fishInfoKey, enabled ? "1" : "0"); } catch (_) { /* The setting is optional. */ }
+    });
     $("music-rhythm").addEventListener("change", (event) => {
       const enabled = event.target.checked;
       try { localStorage.setItem(rhythmKey, enabled ? "1" : "0"); } catch (_) { /* The setting is optional. */ }
@@ -935,6 +941,9 @@
   }
 
   Pond.init($("pond"));
+  try { $("fish-info").checked = localStorage.getItem(fishInfoKey) !== "0"; }
+  catch (_) { $("fish-info").checked = true; }
+  Pond.setFishInfoVisible($("fish-info").checked);
   setRhythmEnabled(rhythmEnabled);
   if (window.systemMusic) {
     const receiveMusicState = (state) => { systemMusicPlaying = !!(state && state.playing); applyMusicShow(); };
@@ -965,6 +974,10 @@
       switch (event.key) {
         case "bitan.fish-counts.v1":
           Pond.syncFishSettings();
+          break;
+        case fishInfoKey:
+          $("fish-info").checked = event.newValue !== "0";
+          Pond.setFishInfoVisible($("fish-info").checked);
           break;
         case "bitan.customs": Pond.syncCustoms(JSON.parse(event.newValue || "[]")); break;
         case "bitan.boss.visible":

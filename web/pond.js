@@ -67,7 +67,7 @@
   let onEat = null;
   let onRoster = null;
   const mouse = { x: -9999, y: -9999, inside: false, movedAt: 0 };
-  let tipEl, hoverFish = null;
+  let tipEl, hoverFish = null, fishInfoVisible = true;
 
   function mulberry32(seed) {
     let a = seed >>> 0;
@@ -4486,7 +4486,7 @@
     drawScene(t, dt);
     const overBoss = mouse.inside && performers.some((p) => p.actor.hover(mouse.x, mouse.y));
     canvas.style.cursor = overBoss ? "pointer" : "";
-    const picked = mouse.inside && !overBoss ? pickFish(mouse.x, mouse.y) : null;
+    const picked = fishInfoVisible && mouse.inside && !overBoss ? pickFish(mouse.x, mouse.y) : null;
     if (picked !== hoverFish) {
       hoverFish = picked;
       paintTip();
@@ -4674,6 +4674,13 @@
     },
     addCustom(def) { return addCustom(def, true); },
     syncCustoms,
+    setFishInfoVisible(value) {
+      fishInfoVisible = value;
+      if (!value) {
+        hoverFish = null;
+        paintTip();
+      }
+    },
     getFishCounts() { return Object.assign({}, configuredFishCounts); },
     getFishSize() { return configuredFishSize; },
     setFishCounts,

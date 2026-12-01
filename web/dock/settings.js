@@ -52,14 +52,14 @@
     $("size-readout").textContent = s.iconSize + " px";
     $("opacity-readout").textContent = s.opacity + "%";
     $("opacity").disabled = !["frosted", "lotus"].includes(s.material);
-    for (const key of ["layout", "edge", "displayId", "iconSize"]) $(key).disabled = value.takeover;
+    for (const key of ["layout", "edge", "displayId", "iconSize"]) $(key).disabled = value.takeover || value.takingOver;
+    if (value.takeover || value.takingOver) $("displayId").value = "";
     $("shortcut").textContent = value.shortcut ? "全局搜索 Ctrl+Alt+K" : "全局搜索快捷键被占用，可从 Dock 或托盘打开。";
     $("takeover-status").textContent = value.takeover
-      ? "接管已启用，桌面图标暂时隐藏。窗口最大化时，居中 Dock 会收起，鼠标移到停靠边缘即可唤出。按 Ctrl+Alt+Shift+T 退出接管。"
-      : value.displays.length > 1 ? "连接多个显示器时使用并存模式。"
-      : "接管期间隐藏 Windows 任务栏和所有桌面图标，退出接管后恢复原显示状态。窗口可以最大化到屏幕边缘，居中 Dock 会自动收起。";
+      ? "各屏的 Windows 任务栏和桌面图标已隐藏，Dock 跟随主显示器。主屏窗口最大化时，居中 Dock 会收起，移到停靠边缘即可唤出。按 Ctrl+Alt+Shift+T 退出接管。"
+      : "接管会隐藏各屏的 Windows 任务栏和所有桌面图标，Dock 只显示在主显示器。退出接管后恢复原显示状态。";
     $("takeover").textContent = value.takingOver ? "正在接管…" : value.takeover ? "恢复 Windows 任务栏" : "接管任务栏";
-    $("takeover").disabled = value.takingOver || (!value.takeover && (!s.enabled || value.displays.length !== 1));
+    $("takeover").disabled = value.takingOver || (!value.takeover && !s.enabled);
     renderDrives();
   }
 

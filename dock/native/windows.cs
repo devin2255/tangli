@@ -315,6 +315,8 @@ internal static class DesktopApi
     {
         IntPtr foreground = GetForegroundWindow();
         IntPtr foregroundRoot = GetAncestor(foreground, 3);
+        IntPtr dockMonitor = MonitorFromWindow(new IntPtr(monitorWindow), 0);
+        IntPtr topOnDockMonitor = IntPtr.Zero;
         var windows = new List<WindowInfo>();
         EnumWindows(delegate(IntPtr hwnd, IntPtr ignored)
         {
@@ -330,6 +332,8 @@ internal static class DesktopApi
             if (ShellWindows.Contains(cls)) return true;
             string title = Title(hwnd);
             if (title.Length == 0) return true;
+            if (dockMonitor != IntPtr.Zero && topOnDockMonitor == IntPtr.Zero && !IsIconic(hwnd)
+                && MonitorFromWindow(hwnd, 0) == dockMonitor) topOnDockMonitor = hwnd;
 
             string image = ImagePath(pid);
             string appId = AppUserModelId(hwnd);
@@ -358,12 +362,14 @@ internal static class DesktopApi
             });
             return true;
         }, IntPtr.Zero);
-        IntPtr dockMonitor = MonitorFromWindow(new IntPtr(monitorWindow), 0);
+        bool foregroundHere = MonitorFromWindow(foreground, 0) == dockMonitor;
         return new
         {
             windows = windows,
-            fullscreen = IsFullscreen(foreground, dockMonitor, ownPid),
-            maximized = IsMaximizedOnMonitor(foreground, dockMonitor) || IsMaximizedOnMonitor(foregroundRoot, dockMonitor),
+            fullscreen = IsFullscreen(foregroundHere ? foreground : topOnDockMonitor, dockMonitor, ownPid),
+            maximized = foregroundHere
+                ? IsMaximizedOnMonitor(foreground, dockMonitor) || IsMaximizedOnMonitor(foregroundRoot, dockMonitor)
+                : IsMaximizedOnMonitor(topOnDockMonitor, dockMonitor),
         };
     }
 

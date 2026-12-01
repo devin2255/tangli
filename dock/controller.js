@@ -35,8 +35,9 @@ function createDock({ refreshTray, toggleDesktop, log }) {
   const resolvedPins = new Map();
   let appPaths = new Map();
   let settings = read();
-  let dock, searchWindow, searchOpening, settingsWindow, preview, guard, takeoverDisplay, switching, startupRepair;
+  let dock, searchWindow, searchOpening, settingsWindow, preview, guard, switching, startupRepair;
   let takeoverCancelled = false, restorePending = false;
+  let displayLayout = "", dockDisplayId, retryTakeoverAt = 0;
   let takeoverReady = false, stateRevision = 0, backdropKey = "", backdrop = "fallback", shapeKey = "";
   let iconQueue = Promise.resolve(), refreshIcons, nextIconCheck = 0;
   let desktopToggle;
@@ -64,6 +65,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
   }
 
   function display() {
+    if (guard || switching || restorePending) return screen.getPrimaryDisplay();
     return screen.getAllDisplays().find((item) => item.id === settings.displayId) || screen.getPrimaryDisplay();
   }
 
@@ -118,6 +120,12 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       barSession = null;
       closePopup();
       window.hide();
+      if (guard || switching) stopGuard();
+    });
+    window.webContents.on("render-process-gone", () => {
+      if (dock !== window) return;
+      barSession = null;
+      if (guard || switching) stopGuard();
     });
     load(window, "bar").catch((error) => { if (dock === window) log(error); });
     return window;
@@ -297,7 +305,12 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       });
       const items = pins.map((pin) => toItem(pin, groups.get(pin.id)));
       const unpinned = [...groups.values()].filter((group) => !pinned.has(group.id)).map((group) => toItem(group, group));
-      const target = takeoverDisplay || display();
+      const target = display();
+      if (dockDisplayId !== target.id) {
+        dockDisplayId = target.id;
+        fullscreen = maximized = false;
+        showUntil = 0;
+      }
       geometry = dockGeometry(target, settings, items.length + unpinned.length);
       if (JSON.stringify(dock.getBounds()) !== JSON.stringify(geometry.bounds)) dock.setBounds(geometry.bounds);
       updateBackdrop();
@@ -320,7 +333,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     if (fullscreen || !hideAtRest) showUntil = 0;
     const pointer = screen.getCursorScreenPoint();
     const { bounds, edge } = geometry;
-    const target = takeoverDisplay || display();
+    const target = display();
     const area = takeoverReady ? target.bounds : target.workArea;
     const horizontal = edge === "bottom";
     const along = horizontal ? pointer.x - bounds.x : pointer.y - bounds.y;
@@ -329,7 +342,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       : edge === "right" ? area.x + area.width - 1 - pointer.x : pointer.x - area.x;
     const dockDepth = horizontal ? area.y + area.height - bounds.y
       : edge === "right" ? area.x + area.width - bounds.x : bounds.x + bounds.width - area.x;
-    const edgeHit = along >= 0 && along < span && edgeDistance >= -2 && edgeDistance <= 6;
+    const edgeHit = along >= 0 && along < span && edgeDistance >= 0 && edgeDistance <= 6;
     // Bridge the space between the physical screen edge and the original Dock position.
     const overDockOrGap = along >= -5 && along < span + 5 && edgeDistance >= -2 && edgeDistance <= dockDepth + 4;
     const now = Date.now();
@@ -345,12 +358,14 @@ function createDock({ refreshTray, toggleDesktop, log }) {
   function hwnd() { return alive(dock) ? dock.getNativeWindowHandle().readBigUInt64LE().toString() : "0"; }
 
   async function pollWindows() {
+    if (syncDisplayLayout()) notify();
     if (pollPending || !settings.enabled || !alive(dock)) return;
     const window = dock;
+    const target = dockDisplayId, layout = displayLayout;
     pollPending = true;
     try {
       const result = await desktop.request("windows", { monitorWindow: hwnd() });
-      if (dock !== window || !alive(window)) return;
+      if (dock !== window || !alive(window) || dockDisplayId !== target || displayLayout !== layout) return;
       const payload = JSON.stringify(result.windows);
       fullscreen = result.fullscreen;
       maximized = result.maximized;
@@ -363,9 +378,8 @@ function createDock({ refreshTray, toggleDesktop, log }) {
         renderDock();
       }
       updateVisibility();
-      if (restorePending && settings.takeover && !fullscreen && barSession?.ready
-        && screen.getAllDisplays().length === 1) {
-        restorePending = false;
+      if (restorePending && settings.takeover && !guard && !switching && !fullscreen && barSession?.ready
+        && Date.now() >= retryTakeoverAt) {
         void startTakeover().catch(report);
       }
     } catch (error) {
@@ -382,6 +396,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       edgeTimer ||= setInterval(updateVisibility, 100);
       void pollWindows();
     } else {
+      restorePending = false;
       stopGuard();
       closePreview();
       closePopup();
@@ -651,7 +666,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
   function sizePopup(panel) {
     if (popup !== panel || !alive(dock) || !geometry) return;
     const bounds = dock.getContentBounds();
-    const target = takeoverDisplay || display();
+    const target = display();
     const area = takeoverReady ? target.bounds : target.workArea;
     const next = panel.kind === "tray"
       ? anchoredPanelBounds(bounds, panel.anchor, area, settings.edge, 288, 104 + 52 * Math.min(4, Math.ceil(panel.count / 5)))
@@ -831,16 +846,26 @@ function createDock({ refreshTray, toggleDesktop, log }) {
 
   async function startTakeover() {
     if (guard || switching) return state();
-    if (!settings.enabled || !alive(dock) || dock.webContents.isLoadingMainFrame() || fullscreen)
-      throw new Error("请先启用 Dock，并退出全屏应用");
-    if (screen.getAllDisplays().length !== 1)
-      throw new Error("当前接管支持单显示器。多屏时可以继续用并存模式");
+    if (!settings.enabled || !alive(dock) || !barSession?.ready)
+      throw new Error("请先启用 Dock，等 Dock 加载完成后再接管");
     if (!globalShortcut.register(restoreKey, restoreTaskbarFromMenu))
       throw new Error("恢复快捷键被占用，未开始接管");
     takeoverCancelled = false;
-    switching = native.executable().then((binary) => new Promise((resolve, reject) => {
-      if (takeoverCancelled || closing || !settings.enabled) { reject(new Error("已取消任务栏接管")); return; }
-      takeoverDisplay = display();
+    restorePending = false;
+    switching = Promise.resolve().then(async () => {
+      await startupRepair;
+      const binary = await native.executable();
+      if (takeoverCancelled || closing || !settings.enabled || !barSession?.ready)
+        throw new Error("已取消任务栏接管");
+      // The configured coexistence display may differ from the Windows primary display.
+      renderDock();
+      const result = await desktop.request("windows", { monitorWindow: hwnd() });
+      if (takeoverCancelled || closing || !settings.enabled || !barSession?.ready)
+        throw new Error("已取消任务栏接管");
+      if (result.fullscreen) throw new Error("请先退出主显示器上的全屏应用");
+      return binary;
+    }).then((binary) => new Promise((resolve, reject) => {
+      if (takeoverCancelled || closing) { reject(new Error("已取消任务栏接管")); return; }
       const child = spawn(binary, ["guard", String(process.pid), journal], {
         // libuv terminates non-detached Windows children when the parent process dies.
         detached: true, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
@@ -857,7 +882,8 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       createInterface({ input: child.stdout }).on("line", (line) => {
         let value;
         try { value = JSON.parse(line); } catch { return; }
-        if (!value.ready || child.stdin.writableEnded || !settings.enabled || closing) return;
+        if (value.reconfigure && settings.takeover && !takeoverCancelled && !closing) queueTakeoverRetry();
+        if (!value.ready || child.stdin.writableEnded || !settings.enabled || closing || !barSession?.ready) return;
         clearTimeout(timer);
         try { if (!settings.takeover) save({ ...settings, takeover: true }); }
         catch (error) { stopGuard(); reject(error); return; }
@@ -869,13 +895,12 @@ function createDock({ refreshTray, toggleDesktop, log }) {
         clearTimeout(timer);
         if (guard === child) {
           guard = null;
-          takeoverDisplay = null;
           takeoverReady = false;
         }
         globalShortcut.unregister(restoreKey);
         if (!closing) {
           notify();
-          void repairTaskbar().catch(report);
+          startupRepair = repairTaskbar().catch(report);
         }
         reject(new Error(problem.trim() || (code ? "任务栏恢复助手已退出" : "已恢复 Windows 任务栏")));
       });
@@ -892,15 +917,35 @@ function createDock({ refreshTray, toggleDesktop, log }) {
   async function restoreSavedTakeover() {
     await startupRepair;
     if (closing || !settings.enabled || !settings.takeover) return;
-    restorePending = true;
+    queueTakeoverRetry(0);
+    renderDock();
     void pollWindows();
   }
 
-  function displaysChanged(_event, _display, metrics) {
-    if (guard && (screen.getAllDisplays().length !== 1 || metrics?.some((metric) => ["bounds", "scaleFactor", "rotation"].includes(metric)))) {
-      stopGuard();
-    }
+  function queueTakeoverRetry(delayMs = 1000) {
+    restorePending = true;
+    retryTakeoverAt = Date.now() + delayMs;
+  }
+
+  function syncDisplayLayout() {
+    const primary = screen.getPrimaryDisplay().id;
+    // Ignore workArea changes triggered by Explorer applying automatic hiding.
+    const displays = screen.getAllDisplays().sort((a, b) => a.id - b.id)
+      .map(({ id, bounds, scaleFactor, rotation }) => [id, bounds.x, bounds.y, bounds.width, bounds.height, scaleFactor, rotation]);
+    const next = JSON.stringify([primary, displays]);
+    if (displayLayout === next) return false;
+    displayLayout = next;
+    if (settings.takeover && (guard || switching || restorePending)) queueTakeoverRetry();
+    if (guard || switching) stopGuard();
     closePopup();
+    closePreview();
+    return true;
+  }
+
+  function displaysChanged() {
+    if (!syncDisplayLayout()) {
+      closePopup();
+    }
     renderDock();
     send(settingsWindow, "settings", state());
   }
@@ -1041,6 +1086,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     registerIpc();
     if (settings.pins.some((pin) => pinAppKey(pin).startsWith("app:"))) void loadPinApps().catch(log);
     shortcut = globalShortcut.register(searchKey, showSearch);
+    syncDisplayLayout();
     for (const event of ["display-added", "display-removed", "display-metrics-changed"]) screen.on(event, displaysChanged);
     startupRepair = repairTaskbar().catch(report);
     search.configure(settings.indexRoots);
