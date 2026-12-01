@@ -4,6 +4,7 @@
   "description": "塘里：会跟着天气变化的桌面池塘",
   "main": "main.js",
   "author": "local",
+  "license": "MIT",
   "scripts": {
     "start": "electron .",
     "check:updates": "node tools/check-update-config.cjs",
@@ -17,6 +18,7 @@
       "output": "dist"
     },
     "files": [
+      "LICENSE",
       "main.js",
       "desktop-layout.js",
       "preload.js",
