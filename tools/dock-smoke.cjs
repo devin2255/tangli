@@ -13,11 +13,18 @@ const run = promisify(execFile);
 const root = path.join(__dirname, "..");
 const packaged = process.argv.slice(2).find((value) => !value.startsWith("--"));
 const exe = packaged ? path.resolve(packaged) : path.join(root, "node_modules", "electron", "dist", "electron.exe");
-const testGuard = process.argv.includes("--taskbar");
+const testTakeoverRetry = process.argv.includes("--takeover-retry");
+const testTrayPanel = process.argv.includes("--tray-panel");
+const testAppsPanel = process.argv.includes("--apps-panel");
+const testPreviewOnly = process.argv.includes("--window-preview");
+const testAppSwitch = process.argv.includes("--app-switch") || testPreviewOnly;
+const testGuard = process.argv.includes("--taskbar") || testTakeoverRetry || testTrayPanel || testAppsPanel || testAppSwitch;
 const testClose = process.argv.includes("--close-window");
 const testWallpaper = process.argv.includes("--wallpaper-journal");
 const testClash = process.argv.includes("--clash-verge");
 const testShowDesktop = process.argv.includes("--show-desktop");
+const testToggle = process.argv.includes("--toggle-dock");
+const testPondLayout = process.argv.includes("--pond-layout");
 const clashAppId = "io.github.clash-verge-rev.clash-verge-rev";
 
 async function wait(label, check, milliseconds = 12000) {
@@ -110,9 +117,17 @@ async function main() {
     "Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Height"], { windowsHide: true })).stdout.trim());
   const before = await taskbar();
   const previousArea = testGuard ? await workHeight() : null;
-  const binName = testGuard ? (await run(ps, ["-NoProfile", "-Command", "[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); (New-Object -ComObject Shell.Application).Namespace(10).Self.Name"], { windowsHide: true })).stdout.trim() : "";
-  const binView = async () => (await run(probe, ["bin", binName], { windowsHide: true })).stdout.trim();
-  const binBefore = testGuard ? await binView() : null;
+  const desktopIcons = async (...names) => (await run(probe, ["desktop-icons", ...names], { windowsHide: true })).stdout.trim();
+  const desktopIconsBefore = testGuard ? await desktopIcons() : null;
+  const desktop = testGuard ? (await run(ps, ["-NoProfile", "-Command",
+    "[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); [Environment]::GetFolderPath('DesktopDirectory')"], { windowsHide: true })).stdout.trim() : "";
+  if (testGuard) assert.ok(path.isAbsolute(desktop), "Windows desktop folder is available");
+  const shortcutName = path.basename(directory);
+  const desktopLink = path.join(desktop, shortcutName + ".lnk");
+  const newDesktopLink = path.join(desktop, shortcutName + "-new.lnk");
+  const makeDesktopLink = (link, target = path.join(sys, "notepad.exe"), args = "") => run(ps, ["-NoProfile", "-Command",
+    "$link=(New-Object -ComObject WScript.Shell).CreateShortcut($env:TANGLI_DESKTOP_LINK); $link.TargetPath=$env:TANGLI_TEST_TARGET; $link.Arguments=$env:TANGLI_TEST_ARGS; $link.Save()"],
+    { windowsHide: true, env: { ...process.env, TANGLI_DESKTOP_LINK: link, TANGLI_TEST_TARGET: target, TANGLI_TEST_ARGS: args } });
   const cursor = (...values) => run(probe, ["cursor", ...values.map(String)], { windowsHide: true });
   const previousCursor = testGuard ? JSON.parse((await cursor()).stdout) : null;
   let drive, child, appFixture, secondFixture, maximizedFixture, plate, browser, browserPid;
@@ -160,6 +175,344 @@ async function main() {
     const settings = await page("/web/dock/settings.html");
     await wait("Dock settings ready", () => settings.eval("document.readyState === 'complete' && !!document.querySelector('[data-material][aria-pressed=true]')"));
     return { pond, settings };
+  }
+  async function checkToggle(settings) {
+    const visible = async () => (await inspect(browserPid)).visible;
+    const clickToggle = () => settings.eval("document.querySelector('#enabled').click()");
+    const saved = () => settings.eval("window.tangliDock.state().then(s => s.settings)");
+    const barReady = (dock) => dock.eval(`(() => {
+      const bar = document.getElementById('bar');
+      const tiles = [...bar.querySelectorAll('.item')];
+      const pin = tiles.find(tile => tile.title === 'Shortcut fixture');
+      return !bar.hidden && bar.dataset.material === 'lotus' && bar.dataset.magnify === 'true'
+        && bar.style.getPropertyValue('--glass-opacity') === '0.67'
+        && pin?.querySelector('img').naturalWidth > 0
+        && tiles.some(tile => tile.title === 'visual-probe' && tile.dataset.running === 'true');
+    })()`);
+    await settings.eval("window.tangliDock.save({ material: 'lotus', magnify: true, opacity: 67 })");
+    appFixture = spawn(probe, ["foreground"], { windowsHide: true, stdio: "ignore" });
+    const original = await saved();
+    for (let cycle = 1; cycle <= 6; cycle++) {
+      await clickToggle();
+      const dock = await page("/web/dock/bar.html");
+      await wait(`visible Dock ${cycle} restores style, pin icon and running app`, async () => await visible() && await barReady(dock));
+      assert.deepEqual(await saved(), { ...original, enabled: true });
+      if (cycle === 6) {
+        await dock.command("Page.reload");
+        await wait("reloaded Dock is repopulated", async () => await visible() && await barReady(dock));
+      }
+      await clickToggle();
+      await wait(`Dock ${cycle} closes`, async () => {
+        const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+        return !targets.some((target) => target.url.endsWith("/web/dock/bar.html")) && !await visible();
+      });
+      assert.deepEqual(await saved(), original);
+    }
+    console.log("PASS six Dock toggle cycles restore saved lotus appearance, pin icons and running windows; live Dock reload succeeds");
+  }
+  async function checkTakeoverRetry(settings) {
+    await settings.eval("window.tangliDock.enabled(true)");
+    const dock = await page("/web/dock/bar.html");
+    await wait("Dock initializes", () => dock.eval("!!document.querySelector('#bar').dataset.edge"));
+    const shellBefore = await inspect(browserPid);
+    const restored = async () => await taskbar() === before && await desktopIcons() === desktopIconsBefore &&
+      (await inspect(browserPid)).taskbarVisible === shellBefore.taskbarVisible &&
+      !await fs.access(nativeDir).then(() => true, () => false);
+    appFixture = spawn(probe, ["reshow-taskbar", nativeDir], { windowsHide: true, stdio: ["ignore", "pipe", "inherit"] });
+    let messages = "";
+    appFixture.stdout.setEncoding("utf8").on("data", (chunk) => { messages += chunk; });
+    await wait("watch taskbar transition", () => messages.includes("watching"));
+    try {
+      await settings.eval("window.tangliDock.takeover(true)");
+      assert.equal(appFixture.exitCode, 0, "The taskbar show burst completed before takeover was confirmed");
+      assert.equal((await taskbar()) & 1, 1);
+      assert.equal((await inspect(browserPid)).taskbarVisible, false);
+      assert.equal(await desktopIcons(), "hidden");
+      await delay(450);
+      assert.equal(await settings.eval("window.tangliDock.state().then(s => s.takeover)"), true);
+      assert.equal((await inspect(browserPid)).taskbarVisible, false);
+    } finally {
+      if (appFixture.exitCode === null) appFixture.kill();
+      await settings.eval("window.tangliDock.takeover(false)");
+      await wait("taskbar and desktop icons restored", restored);
+    }
+    assert.equal(await workHeight(), previousArea);
+    await wait("takeover can be enabled again after restoring", async () =>
+      (await settings.eval("window.tangliDock.takeover(true)")).takeover);
+    assert.equal((await inspect(browserPid)).taskbarVisible, false);
+    await run(path.join(sys, "taskkill.exe"), ["/F", "/PID", String(browserPid)], { windowsHide: true });
+    await wait("taskbar and desktop icons restore after forced exit", restored);
+    assert.equal(await workHeight(), previousArea);
+    console.log("PASS takeover retries taskbar hiding and restores Explorer after normal and forced exit");
+  }
+  async function checkTrayPanel(settings) {
+    const fixtureName = "Tangli tray acceptance " + path.basename(directory).slice(-6);
+    const events = path.join(directory, "tray-events.txt");
+    await settings.eval("window.tangliDock.save({material:'lotus', edge:'bottom', autohide:false})");
+    await settings.eval("window.tangliDock.enabled(true)");
+    const dock = await page("/web/dock/bar.html");
+    await wait("Dock ready", () => dock.eval("document.querySelector('#bar').dataset.material === 'lotus'"));
+    const open = () => dock.eval("document.getElementById('tray').click()");
+    const reopen = async () => {
+      await wait("Previous tray target has closed", async () => {
+        const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+        return !list.some((entry) => entry.url.endsWith("/web/dock/tray.html"));
+      });
+      await open();
+      return page("/web/dock/tray.html");
+    };
+    const target = `[...document.querySelectorAll('#tray-items button')].find(el => el.title === ${JSON.stringify(fixtureName)})`;
+    const present = (panel) => wait("application registers a live tray tile", () =>
+      panel.eval(`(${target})?.querySelector('img').naturalWidth > 0`));
+    const shellHidden = async () => !(await inspect(browserPid)).taskbarVisible &&
+      (await run(probe, ["tray-overflow"], { windowsHide: true })).stdout.trim() === "False";
+    const geometry = (panel) => panel.eval("({left:screenX, top:screenY, right:screenX+outerWidth,bottom:screenY+outerHeight})");
+    const eventsContain = (kind) => wait("native tray event " + kind, async () =>
+      (await fs.readFile(events, "utf8").catch(() => "")).split(/\r?\n/).includes(kind));
+    const anchor = () => dock.eval(`(() => {
+      const r=document.getElementById('tray').getBoundingClientRect();
+      return {x:screenX+r.x+r.width/2, y:screenY+r.y+r.height/2, left:screenX, top:screenY, right:screenX+outerWidth};
+    })()`);
+    try {
+      await settings.eval("window.tangliDock.takeover(true)");
+      await open();
+      const first = await page("/web/dock/tray.html");
+      await wait("tray panel is ready", () => first.eval("document.querySelector('#tray-panel').dataset.material === 'lotus'"));
+      assert.ok(await shellHidden(), "Opening the Dock popup must keep both native shell surfaces hidden");
+      assert.equal(await first.eval(`Boolean(${target})`), false);
+      appFixture = spawn(probe, ["tray-fixture", fixtureName, events], { windowsHide: true, stdio: "ignore" });
+      await present(first);
+      const a = await anchor(), p = await geometry(first);
+      assert.ok(p.bottom <= a.top && p.left < a.x && p.right > a.x, JSON.stringify({ a, p }));
+      await first.eval(`(${target}).click()`);
+      await eventsContain("invoke");
+      await wait("popup dismissed after activation", () => dock.eval("document.querySelector('#tray').getAttribute('aria-expanded') === 'false'"));
+      assert.ok(await shellHidden());
+
+      const second = await reopen();
+      await present(second);
+      const tile = await second.eval(`(() => {
+        const r=(${target}).getBoundingClientRect();
+        return [Math.round((screenX + r.x + r.width / 2) * devicePixelRatio),
+          Math.round((screenY + r.y + r.height / 2) * devicePixelRatio)];
+      })()`);
+      await cursor(...tile, "right");
+      await eventsContain("context");
+      assert.ok(await shellHidden(), "Native app menus must keep the Windows taskbar hidden");
+      await wait("popup dismissed after context", () => dock.eval("document.querySelector('#tray').getAttribute('aria-expanded') === 'false'"));
+
+      await settings.eval("window.tangliDock.takeover(false)");
+      await wait("Windows taskbar restored", async () => await taskbar() === before && !(await fs.access(nativeDir).then(() => true, () => false)));
+      for (const edge of ["left", "right"]) {
+        await settings.eval(`window.tangliDock.save({edge:${JSON.stringify(edge)}})`);
+        await wait("Dock changes edge", () => dock.eval(`document.querySelector('#bar').dataset.edge === ${JSON.stringify(edge)}`));
+        const side = await reopen();
+        await present(side);
+        const sideAnchor = await anchor(), sidePanel = await geometry(side);
+        const opensInward = edge === "left" ? sidePanel.left >= sideAnchor.right : sidePanel.right <= sideAnchor.left;
+        assert.ok(opensInward && sidePanel.top < sideAnchor.y && sidePanel.bottom > sideAnchor.y, JSON.stringify({ sideAnchor, sidePanel }));
+        if (edge === "left") await side.eval("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))").catch(() => {});
+        else await open();
+        await wait("Popup dismisses", () => dock.eval("document.querySelector('#tray').getAttribute('aria-expanded') === 'false'"));
+      }
+    } finally {
+      if (appFixture?.exitCode === null) appFixture.kill();
+      await settings.eval("window.tangliDock.takeover(false)").catch(() => {});
+    }
+    console.log("PASS Dock tray anchors to bottom and side, discovers a new app, invokes and opens the native context menu, keeps the shell hidden");
+  }
+  async function checkAppsPanel(settings) {
+    const marker = path.join(directory, "shortcut-opened.txt");
+    const newName = shortcutName + "-new";
+    const sharedName = shortcutName + "-public";
+    const publicDesktop = (await run(ps, ["-NoProfile", "-Command",
+      "[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); [Environment]::GetFolderPath('CommonDesktopDirectory')"],
+      { windowsHide: true })).stdout.trim();
+    const publicLink = path.isAbsolute(publicDesktop) ? path.join(publicDesktop, sharedName + ".lnk") : null;
+    let sharedCreated = false;
+    const tile = (name) => `[...document.querySelectorAll('#apps-items .apps-launch')].find(el=>el.querySelector('.apps-name').textContent===${JSON.stringify(name)})`;
+    const activateTab = (panel, name) => panel.eval(`document.querySelector('#apps-${name}').click()`);
+    await makeDesktopLink(desktopLink);
+    await settings.eval("window.tangliDock.save({material:'lotus', edge:'bottom', autohide:false})");
+    await settings.eval("window.tangliDock.enabled(true)");
+    const dock = await page("/web/dock/bar.html");
+    await wait("Dock Apps button is visible", () => dock.eval("!document.querySelector('#bar').hidden"));
+    const toggle = () => dock.eval("document.querySelector('#apps').click()");
+    const dismissed = () => wait("Apps panel dismissed", () => dock.eval("document.querySelector('#apps').getAttribute('aria-expanded') === 'false'"));
+    const open = async () => {
+      await toggle();
+      const panel = await page("/web/dock/apps.html");
+      await wait("Apps panel renderer is initialized", () => panel.eval("!!document.querySelector('#apps-panel[data-material]')"));
+      return panel;
+    };
+    const measure = (panel) => panel.eval("({x:screenX,y:screenY,width:outerWidth,height:outerHeight})");
+    try {
+      await settings.eval("window.tangliDock.takeover(true)");
+      const panel = await open();
+      await wait("Common shows configured pins with their icons", () => panel.eval(`(${tile("Shortcut fixture")})?.querySelector('img').naturalWidth > 0`));
+      const bar = await measure(dock);
+      const bounds = await measure(panel);
+      const anchorX = await dock.eval("screenX + document.querySelector('#apps').getBoundingClientRect().x + document.querySelector('#apps').offsetWidth/2");
+      assert.ok(bounds.y + bounds.height < bar.y && bounds.x <= anchorX && bounds.x + bounds.width >= anchorX);
+      const hidden = await inspect(browserPid);
+      assert.equal(hidden.taskbarVisible, false);
+      assert.equal(await desktopIcons(), "hidden");
+      await activateTab(panel, "desktop");
+      await wait("A hidden desktop shortcut is visible in the panel", () => panel.eval(`Boolean(${tile(shortcutName)})`));
+      if (publicLink) {
+        await makeDesktopLink(publicLink).catch(() => {});
+        sharedCreated = await fs.access(publicLink).then(() => true, () => false);
+        if (sharedCreated) {
+          await wait("Public desktop shortcut appears in the panel", () => panel.eval(`(${tile(sharedName)})?.title.endsWith('公共桌面')`));
+          console.log("PASS Dock Apps panel reads the public desktop");
+        }
+      }
+      await makeDesktopLink(newDesktopLink, probe, `shortcut-marker "${marker}"`);
+      await wait("New desktop shortcut appears without reopening", () => panel.eval(`Boolean(${tile(newName)})`));
+      await fs.unlink(desktopLink);
+      await wait("Removed shortcut disappears", () => panel.eval(`!(${tile(shortcutName)})`));
+      await panel.eval(`(${tile(newName)}).parentElement.querySelector('.apps-pin').click()`);
+      await activateTab(panel, "common");
+      await wait("Pinned desktop shortcut appears in Common", () => panel.eval(`Boolean(${tile(newName)})`));
+      await activateTab(panel, "desktop");
+      await wait("Original desktop shortcut still exists", () => panel.eval(`Boolean(${tile(newName)})`));
+      if (process.env.TANGLI_DOCK_PROOFS) {
+        const shot = await panel.command("Page.captureScreenshot", { format: "png" });
+        await fs.writeFile(path.join(proofs, "apps-desktop.png"), Buffer.from(shot.data, "base64"));
+      }
+      await panel.eval(`(${tile(newName)}).click()`);
+      await wait("Shortcut launches its original target with its arguments", () => fs.readFile(marker, "utf8").then((value) => value === "launched", () => false));
+      await dismissed();
+      assert.equal((await inspect(browserPid)).taskbarVisible, false);
+      await settings.eval("window.tangliDock.takeover(false)");
+      await wait("Windows taskbar restored", async () => await taskbar() === before);
+      for (const edge of ["left", "right"]) {
+        await settings.eval(`window.tangliDock.save({edge:${JSON.stringify(edge)}})`);
+        await wait("Dock changes edge", () => dock.eval(`document.querySelector('#bar').dataset.edge === ${JSON.stringify(edge)}`));
+        const side = await open();
+        const [bar, panel] = await Promise.all([measure(dock), measure(side)]);
+        assert.ok(edge === "left" ? panel.x >= bar.x + bar.width : panel.x + panel.width <= bar.x);
+        if (edge === "left") await side.eval("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))").catch(() => {});
+        else await toggle();
+        await wait("Apps panel dismissed on the " + edge, () => dock.eval("document.querySelector('#apps').getAttribute('aria-expanded') === 'false'"));
+      }
+    } finally {
+      await settings.eval("window.tangliDock.takeover(false)").catch(() => {});
+      if (sharedCreated) await fs.rm(publicLink, { force: true });
+    }
+    console.log("PASS Dock Apps panel displays pins and live desktop shortcuts during takeover, pins and launches shortcuts, and anchors to all supported edges");
+  }
+  async function checkPondLayout(pond) {
+    const click = (id) => pond.eval(`document.getElementById(${JSON.stringify(id)}).click()`);
+    const measure = () => pond.eval(`(() => {
+      const card = document.getElementById('journal');
+      const area = card.querySelector('.j-content');
+      const rect = card.getBoundingClientRect();
+      const visible = (id) => {
+        const el = document.getElementById(id);
+        const {x, y, width, height} = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      };
+      return { width: rect.width, font: parseFloat(getComputedStyle(card).fontSize),
+        fits: rect.top >= 0 && rect.left >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth,
+        noHorizontalScroll: area.scrollWidth === area.clientWidth, canScroll: area.scrollHeight > area.clientHeight,
+        top: area.scrollTop, toggle: visible('journal-toggle'), settings: visible('btn-fish') };
+    })()`);
+    const setViewport = (width, height) => pond.command("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await pond.eval(`(() => {
+      const now = new Date();
+      const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].join('-');
+      for (let i = 0; i < 40; i++) {
+        localStorage.setItem('bitan.journal.task.' + date + '.fixture-' + i,
+          JSON.stringify({ text: '事项 ' + (i + 1) + '，完成后检查小记可滚动区域', created: i }));
+      }
+    })()`);
+    await click("journal-toggle");
+    await setViewport(1920, 1016);
+    const large = await measure();
+    for (const [width, height] of [[1366, 682], [1093, 552], [800, 430]]) {
+      await setViewport(width, height);
+      const small = await measure();
+      assert.ok(small.fits && small.width < large.width && small.font < large.font, `${width}×${height} journal fits and scales`);
+      assert.ok(small.noHorizontalScroll && small.canScroll && small.toggle && small.settings, JSON.stringify(small));
+    }
+    await click("journal-toggle");
+    assert.ok((await measure()).fits, "Compact journal fits the smallest viewport");
+    await click("journal-toggle");
+    await setViewport(1093, 552);
+    if (process.env.TANGLI_DOCK_PROOFS) {
+      const shot = await pond.command("Page.captureScreenshot", { format: "png" });
+      await fs.writeFile(path.join(proofs, "journal-small.png"), Buffer.from(shot.data, "base64"));
+    }
+    await click("btn-fish");
+    assert.equal(await pond.eval("document.getElementById('fish-size-value').value"), "100%");
+    const baseline = await pond.eval(`(() => {
+      const ordinary = Pond.getFishCounts();
+      const src = Pond.exportPaint(document.getElementById('koi-view'));
+      window.layoutFixtureFish = Pond.addCustom({ name: '自绘验收锦鲤', src, scale: 1.3, v: 2 });
+      return { ordinary, total: Pond.getRanking().guests };
+    })()`);
+    await pond.eval(`(() => {
+      const draw = PondFishMotion.draw;
+      const sizes = new Map();
+      window.checkDrawnFishSize = async (factor) => {
+        let matched = false;
+        PondFishMotion.draw = (ctx, image, motion, species, ...args) => {
+          if (species === 'goldfish') {
+            const { a, b } = ctx.getTransform();
+            const size = Math.hypot(a, b) / Pond.getPerformanceStatus().scale;
+            if (factor === 1) sizes.set(motion, size);
+            else if (Math.abs(size / sizes.get(motion) - factor) < 0.001) matched = true;
+          }
+          draw(ctx, image, motion, species, ...args);
+        };
+        for (let frame = 0; frame < 4; frame++) await new Promise(requestAnimationFrame);
+        PondFishMotion.draw = draw;
+        return factor === 1 ? sizes.size > 0 : matched;
+      };
+    })()`);
+    await wait("sample a real goldfish canvas transform", () => pond.eval("checkDrawnFishSize(1)"));
+    await click("fish-size-down");
+    assert.equal(await pond.eval("document.getElementById('fish-size-value').value"), "95%");
+    await click("fish-save");
+    assert.equal(await pond.eval("Pond.getFishSize()"), 95);
+    await wait("the same live fish renders smaller", () => pond.eval("checkDrawnFishSize(0.95)"));
+    await click("btn-fish");
+    await pond.eval(`(() => {
+      const size = document.getElementById('fish-size');
+      size.value = '180';
+      size.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await click("fish-save");
+    assert.deepEqual(await pond.eval("({ ordinary: Pond.getFishCounts(), total: Pond.getRanking().guests, size: Pond.getFishSize(), customSize: layoutFixtureFish.scale })"),
+      { ...baseline, size: 180, customSize: 1.3 });
+    await wait("the same live fish renders 1.8 times bigger", () => pond.eval("checkDrawnFishSize(1.8)"));
+    await pond.command("Page.reload");
+    await wait("saved fish size survives reload", () => pond.eval("window.pondJournal && Pond.getFishSize() === 180"));
+    await click("btn-fish");
+    assert.equal(await pond.eval("document.getElementById('fish-size-value').value"), "180%");
+    await click("fish-defaults");
+    assert.equal(await pond.eval("document.getElementById('fish-size-value').value"), "100%");
+    await click("fish-save");
+    assert.equal(await pond.eval("Pond.getFishSize()"), 100);
+
+    await pond.command("Emulation.clearDeviceMetricsOverride");
+    try {
+      assert.equal(await pond.eval("window.wallpaper.toggle().then(s => s.on)"), true);
+      await wait("wallpaper input forwarding ready", () => pond.eval("document.body.classList.contains('wallpaper-mode') && typeof window.__desk === 'function'"));
+      await setViewport(1093, 552);
+      const begin = await measure();
+      await pond.eval(`(() => {
+        const r = document.querySelector('.j-content').getBoundingClientRect();
+        window.__desk('wheel', r.x + r.width / 2, r.y + r.height / 2, 80);
+      })()`);
+      const end = await measure();
+      assert.ok(end.top > begin.top && end.toggle && end.settings, "Wallpaper wheel scrolls the journal while keeping controls accessible");
+    } finally {
+      await pond.command("Emulation.clearDeviceMetricsOverride");
+      if (await pond.eval("window.wallpaper.state().then(s => s.on)")) await pond.eval("window.wallpaper.toggle()");
+    }
+    console.log("PASS responsive journal, desktop wallpaper scrolling, fish sizing, custom fish protection and preference reload");
   }
   async function checkShowDesktop(pond, settings) {
     await settings.eval("window.tangliDock.enabled(true)");
@@ -274,6 +627,93 @@ async function main() {
     }
     console.log("PASS Clash Verge window switching, minimization and tray reactivation");
   }
+  async function checkAppSwitch(settings) {
+    await settings.eval("window.tangliDock.save({material:'lotus', layout:'full', edge:'bottom', autohide:false})");
+    await settings.eval("window.tangliDock.enabled(true)");
+    const dock = await page("/web/dock/bar.html");
+    const client = native.client("desktop", ["0"]);
+    const windows = async () => (await client.request("windows", { monitorWindow: "0" })).windows;
+    const find = (list, handle) => list.find((item) => item.id === handle);
+    const apps = testPreviewOnly ? [] : [
+      ["ChatGPT", (win) => /\\chatgpt\.exe$/i.test(win.path)],
+      ["Codex++", (win) => /\\codex-plus-plus\.exe$/i.test(win.path)],
+    ];
+    try {
+      await wait("Dock is ready", () => dock.eval("!document.querySelector('#bar').hidden"));
+      await dock.eval(`window.lastAppClick = null; document.addEventListener("click", event => {
+        window.lastAppClick = event.target.closest("button")?.dataset.id || event.target.id;
+      }, true)`);
+      await settings.eval("window.tangliDock.takeover(true)");
+      const initial = await windows();
+      const targets = apps.map(([name, match]) => {
+        const candidates = initial.filter(match);
+        assert.equal(candidates.length, 1, `Run with a single visible ${name} window`);
+        const window = candidates[0];
+        const id = window.appId ? "app:" + window.appId.toLowerCase()
+          : "exe:" + path.win32.normalize(window.path).toLowerCase();
+        const selector = `[...document.querySelectorAll('.item')].find(el=>el.dataset.id===${JSON.stringify(id)})`;
+        return { name, window, selector };
+      });
+      const click = async ({ name, selector }) => {
+        const rect = await wait(name + " has a Dock tile", () => dock.eval(`(() => {
+          const r=(${selector})?.getBoundingClientRect();
+          return r && [r.x+r.width/2,r.y+r.height/2,innerWidth,innerHeight];
+        })()`));
+        const p = await inspect(browserPid);
+        await cursor(Math.round(p.x + rect[0] * p.width / rect[2]), Math.round(p.y + rect[1] * p.height / rect[3]), "click");
+      };
+      const switchTo = async (target) => {
+        await click(target);
+        try {
+          let activeSince;
+          await wait(target.name + " becomes foreground", async () => {
+            const result = find(await windows(), target.window.id);
+            if (!result?.active || result.minimized) { activeSince = undefined; return false; }
+            activeSince ??= Date.now();
+            return Date.now() - activeSince >= 325;
+          }, 5000);
+        } catch (error) {
+          console.error("Dock switch state", {
+            expected: target.window.id,
+            actual: (await windows()).filter((item) => item.active || item.id === target.window.id)
+              .map(({ name, id, active, minimized }) => ({ name, id, active, minimized })),
+            bar: await dock.eval(`({click:window.lastAppClick, notice:document.querySelector('#bar-status').textContent})`),
+            bounds: await inspect(browserPid),
+          });
+          throw error;
+        }
+      };
+      if (targets[0]?.window.active) targets.reverse();
+      for (let i = 0; i < 4; i++) for (const target of targets) await switchTo(target);
+      for (const target of targets) {
+        await switchTo(target);
+        await click(target);
+        await wait(target.name + " minimizes on its active tile", async () => find(await windows(), target.window.id)?.minimized);
+        await switchTo(target);
+      }
+      assert.equal(await dock.eval("document.querySelector('#bar-status').textContent"), "");
+      if (targets.length) console.log("PASS real Dock clicks repeatedly switch, minimize and restore ChatGPT and Codex++ during takeover");
+
+      const firstTitle = "Tangli preview foreground first";
+      const secondTitle = "Tangli preview foreground second";
+      appFixture = spawn(probe, ["foreground", firstTitle], { windowsHide: true, stdio: "ignore" });
+      const first = await wait("first preview fixture", async () => (await windows()).find((item) => item.title === firstTitle));
+      secondFixture = spawn(probe, ["foreground", secondTitle], { windowsHide: true, stdio: "ignore" });
+      await wait("second preview fixture", async () => (await windows()).find((item) => item.title === secondTitle));
+      const selector = `[...document.querySelectorAll('.item')].find(el=>el.dataset.id===${JSON.stringify("exe:" + probe.toLowerCase())})`;
+      await wait("two preview windows are grouped", () => dock.eval(`(${selector})?.querySelector('.window-count')?.textContent === '2'`));
+      await click({ name: "Window previews", selector });
+      const point = await wait("first preview is selectable", async () =>
+        JSON.parse((await run(probe, ["preview-button", firstTitle], { windowsHide: true })).stdout));
+      await cursor(...point, "click");
+      await wait("selecting the preview activates the existing window", async () => find(await windows(), first.id)?.active);
+      console.log("PASS selecting an individual window from the Dock preview");
+    } finally {
+      client.stop();
+      await settings.eval("window.tangliDock.takeover(false)").catch(() => {});
+      await wait("taskbar restored", async () => await taskbar() === before && !await fs.access(nativeDir).then(() => true, () => false));
+    }
+  }
   try {
     for (const letter of "QRSTUVXYZ") {
       const candidate = letter + ":";
@@ -300,8 +740,9 @@ async function main() {
     if (checkLegacy) seed.push(legacy);
     await fs.writeFile(path.join(data, "dock", "preferences.json"), JSON.stringify({ pins: seed }));
     launch();
+    const version = await wait("Electron starts", async () =>
+      (await fetch(`http://127.0.0.1:${port}/json/version`)).json(), 55000);
     const { pond, settings } = await openedSettings();
-    const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
     browser = await debuggerPage(version.webSocketDebuggerUrl, false);
     pages.push(browser);
     const list = await browser.command("SystemInfo.getProcessInfo");
@@ -310,6 +751,12 @@ async function main() {
     if (!packaged) assert.equal(browserPid, child.pid);
     if (testShowDesktop) return await checkShowDesktop(pond, settings);
     if (testClash) return await checkClash(settings);
+    if (testToggle) return await checkToggle(settings);
+    if (testTakeoverRetry) return await checkTakeoverRetry(settings);
+    if (testTrayPanel) return await checkTrayPanel(settings);
+    if (testAppsPanel) return await checkAppsPanel(settings);
+    if (testAppSwitch) return await checkAppSwitch(settings);
+    if (testPondLayout) return await checkPondLayout(pond);
     await pond.command("Page.addScriptToEvaluateOnNewDocument", { source: `
       localStorage.setItem('bitan.place',JSON.stringify({name:'杭州',lat:30.27,lon:120.15,tz:'Asia/Shanghai'}));
       const originalFetch=window.fetch;
@@ -399,9 +846,22 @@ async function main() {
     plate = spawn(probe, ["plate", path.join(root, "web", "pond-bed.jpg"), modeFile], { windowsHide: true, stdio: "ignore" });
     await delay(600);
     const measured = {};
-    for (const material of ["transparent", "solid", "frosted"]) {
+    for (const material of ["lotus", "transparent", "solid", "frosted"]) {
       await settings.eval(`document.querySelector('[data-material="${material}"]').click()`);
       await wait("material " + material, () => dock.eval(`document.querySelector('#bar').dataset.material === ${JSON.stringify(material)}`));
+      if (material === "lotus") {
+        assert.equal(await settings.eval("document.querySelector('#opacity').disabled"), false);
+        const saved = JSON.parse(await fs.readFile(path.join(data, "dock", "preferences.json"), "utf8"));
+        assert.equal(saved.material, "lotus");
+        assert.equal(await dock.eval(`Promise.all(['lotus-leaf.webp', 'lotus-koi.webp'].map(async name => {
+          const image = new Image();
+          image.src = name;
+          await image.decode();
+          return image.naturalWidth > 0;
+        })).then(results => results.every(Boolean))`), true);
+        assert.match(await dock.eval("getComputedStyle(document.querySelector('.item'), '::before').backgroundImage"), /lotus-leaf\.webp/);
+        assert.match(await dock.eval("getComputedStyle(document.querySelector('#bar'), '::after').backgroundImage"), /lotus-koi\.webp/);
+      }
       await fs.writeFile(modeFile, "pattern");
       await delay(700);
       measured[material] = await inspect(browserPid, path.join(proofs, material + "-pattern.png"));
@@ -473,12 +933,20 @@ async function main() {
     appFixture.kill();
     await wait("closed window is removed", () => dock.eval(`!(${fixtureButton})`));
 
-    await dock.eval("document.querySelector('#search').click()");
+    const searchFromMenu = await pond.eval(`(() => {
+      document.getElementById("pond").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, button: 2, clientX: 200, clientY: 200 }));
+      const button = [...document.querySelectorAll("#menu button")].find((entry) => entry.textContent === "全盘搜索");
+      if (!button) return false;
+      button.click();
+      return true;
+    })()`);
+    assert.equal(searchFromMenu, true, "search is reachable from the pond context menu");
     const search = await page("/web/dock/search.html");
+    await wait("search window shows a focused input", () => search.eval("document.visibilityState === 'visible' && document.activeElement?.id === 'query'"));
     await wait("temporary drive recognized", () => settings.eval(`[...document.querySelectorAll('#drives input')].some(x => x.value.startsWith(${JSON.stringify(drive)}))`));
     await settings.eval(`[...document.querySelectorAll('#drives input')].find(x => x.value.startsWith(${JSON.stringify(drive)})).click(); document.querySelector('#save-index').click()`);
-    await wait("local index ready", () => search.eval(`window.tangliDock.indexStatus().then(list => list.some(d => d.root.startsWith(${JSON.stringify(drive)}) && d.state === 'ready'))`));
     const typeQuery = (text) => search.eval(`document.querySelector('#query').value = ${JSON.stringify(text)}; document.querySelector('#query').dispatchEvent(new Event('input'))`);
+    await wait("configured local index stays idle", () => search.eval(`window.tangliDock.indexStatus().then(list => list.some(d => d.root.startsWith(${JSON.stringify(drive)}) && d.state === 'idle'))`));
     await typeQuery(drive + " ext:txt 独立索引");
     await wait("local result", () => search.eval("document.querySelector('.result strong')?.textContent === '塘里独立索引烟测.txt'"));
     await search.eval("document.querySelector('.result').dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, clientX:100, clientY:120})); [...document.querySelectorAll('#result-menu button')].find(b => b.textContent === '固定到 Dock').click();");
@@ -499,6 +967,9 @@ async function main() {
       await settings.eval("window.tangliDock.save({layout:'floating',edge:'bottom',autohide:false})");
       await wait("floating before takeover", () => dock.eval("document.querySelector('#bar').dataset.full === 'false'"));
       const floating = await inspect(browserPid);
+      await makeDesktopLink(desktopLink);
+      if (desktopIconsBefore === "visible")
+        await wait("existing desktop shortcut is visible before takeover", async () => await desktopIcons(shortcutName) === "visible");
       await settings.eval("document.querySelector('#takeover').click()");
       await wait("takeover ready", async () => {
         const message = await settings.eval("document.querySelector('#settings-status')?.textContent");
@@ -521,7 +992,11 @@ async function main() {
         if (fixtureError) throw fixtureError;
         return output.includes("\n") && JSON.parse(output);
       });
-      console.log("Maximized DWM frame and desktop bin", maximized, binBefore, await binView());
+      await wait("the entire desktop icon layer is hidden", async () => await desktopIcons() === "hidden");
+      await makeDesktopLink(newDesktopLink);
+      await wait("shortcuts created during takeover stay hidden", async () =>
+        await desktopIcons() === "hidden" && await desktopIcons(shortcutName + "-new") === "hidden");
+      console.log("Maximized DWM frame and desktop icons", maximized, desktopIconsBefore, await desktopIcons());
       assert.deepEqual(maximized.work, maximized.screen, "Dock leaves the full monitor available");
       for (let i = 0; i < 4; i++) assert.ok(Math.abs(maximized.frame[i] - maximized.screen[i]) <= 2, "maximized frame meets screen edge");
       const [left, top, rightEdge, bottom] = maximized.screen;
@@ -577,7 +1052,7 @@ async function main() {
       await wait("takeover auto-hide hides after leaving the Dock", async () => !(await inspect(browserPid)).visible);
       await settings.eval("document.querySelector('#autohide').click()");
       await wait("turning off takeover auto-hide shows the Dock", async () => (await inspect(browserPid)).visible);
-      await wait("desktop Recycle Bin is hidden", async () => await binView() === "hidden");
+      await wait("desktop icons stay hidden after Dock interactions", async () => await desktopIcons() === "hidden");
       await settings.eval("document.querySelector('#takeover').click()");
       try {
         await wait("normal restoration", async () => !(await settings.eval("window.tangliDock.state().then(s => s.takeover)")) && await taskbar() === before);
@@ -588,7 +1063,10 @@ async function main() {
         throw error;
       }
       assert.equal(await workHeight(), previousArea, "work area after normal restoration");
-      await wait("desktop Recycle Bin restored", async () => await binView() === binBefore);
+      await wait("desktop icons restored", async () => await desktopIcons() === desktopIconsBefore);
+      if (desktopIconsBefore === "visible")
+        await wait("both shortcuts appear after takeover", async () => await desktopIcons(shortcutName) === "visible" &&
+          await desktopIcons(shortcutName + "-new") === "visible");
       assert.equal((await inspect(browserPid)).taskbarVisible, floating.taskbarVisible);
       await settings.eval("window.tangliDock.save({layout:'full',edge:'right'})");
       await wait("right before takeover", () => dock.eval("document.querySelector('#bar').dataset.edge === 'right' && document.querySelector('#bar').dataset.full === 'true'"));
@@ -608,7 +1086,7 @@ async function main() {
         throw error;
       }
       assert.equal(await workHeight(), previousArea, "work area after forced exit");
-      await wait("desktop Recycle Bin restored after crash", async () => await binView() === binBefore);
+      await wait("desktop icons restored after crash", async () => await desktopIcons() === desktopIconsBefore);
       assert.equal((await inspect(0)).taskbarVisible, right.taskbarVisible, "Explorer visibility after forced exit");
       console.log("Native Dock bounds before / during takeover", JSON.stringify({ bottom: [floating, active], right: [right, side] }));
     }
@@ -638,6 +1116,7 @@ async function main() {
     if (testGuard) {
       await run(binary, ["repair", nativeDir], { windowsHide: true }).catch(() => {});
       await cursor(...previousCursor).catch(() => {});
+      await Promise.all([desktopLink, newDesktopLink].map((link) => fs.rm(link, { force: true })));
       assert.equal(await taskbar(), before, "final native taskbar state");
     }
     if (drive) await run(subst, [drive, "/D"], { windowsHide: true });

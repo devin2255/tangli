@@ -1,10 +1,11 @@
 const { app, BrowserWindow, Menu, session, ipcMain, Tray, globalShortcut, nativeImage, screen, dialog, net, shell } = require("electron");
-const { spawn, spawnSync } = require("child_process");
+const { execFile, spawn, spawnSync } = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
-const { createStabilizer } = require("./media-monitor");
+const { promisify } = require("node:util");
+const { createMusicMonitor } = require("./media-monitor");
 const { createBeatTracker } = require("./music-beat");
 const { checkForUpdate, downloadUpdate } = require("./updater");
 const { waitForUpdaterHandoff } = require("./update-handoff");
@@ -20,7 +21,6 @@ app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 let win = null;
 let tray = null;
 let wallpaperOn = false;
-let fullscreenFallback = false;
 let savedBounds = null;
 let savedMaximized = false;
 let savedMinimumSize = null;
@@ -28,12 +28,12 @@ let toggleBusy = false;
 let detachDone = false;
 let musicWatcher = null;
 let musicRetry = null;
-let musicStopping = false;
 let musicState = { available: false, playing: false };
-const musicStable = createStabilizer();
+const musicMonitor = createMusicMonitor();
 let rhythmEnabled = false;
 let rhythmProc = null;
 let rhythmRetry = null;
+let rhythmBuild = null;
 let updatePhase = "idle";
 let updatePercent = 0;
 let updateRelease = null;
@@ -51,7 +51,16 @@ let dockDesktopShown = false;
 let displayRefreshTimer = null;
 let displayRefreshBusy = false;
 let deskHover = null;
-const previewState = { weather: "auto", season: "auto", time: "auto", moon: "auto", music: "auto" };
+const loginArgument = "--tangli-login";
+const previewChoices = {
+  weather: ["auto", "clear", "wind", "rain", "snow", "drizzle"],
+  season: ["auto", "spring", "summer", "autumn", "winter"],
+  time: ["auto", "dawn", "noon", "dusk", "night", "fast"],
+  moon: ["auto", "crescent", "first", "full", "last", "waning"],
+  music: ["auto", "show", "ring", "lotus", "heart", "double", "spiral"],
+};
+const previewPath = path.join(app.getPath("userData"), "scene-preview.json");
+const previewState = readPreviewState();
 
 function broadcast(channel, value) {
   for (const window of BrowserWindow.getAllWindows()) {
@@ -59,18 +68,28 @@ function broadcast(channel, value) {
   }
 }
 
-function rhythmExe() {
+async function rhythmExe() {
   const dir = app.getPath("userData");
-  const source = fs.readFileSync(path.join(__dirname, "music-beat.cs"));
+  const files = fs.promises;
+  const source = await files.readFile(path.join(__dirname, "music-beat.cs"));
   const stamp = crypto.createHash("sha256").update(source).digest("hex").slice(0, 12);
   const exe = path.join(dir, "music-beat-" + stamp + ".exe");
-  if (fs.existsSync(exe)) return exe;
-  fs.mkdirSync(dir, { recursive: true });
-  const sourceCopy = path.join(dir, "music-beat-" + stamp + ".cs");
-  fs.writeFileSync(sourceCopy, source);
+  if (await files.access(exe).then(() => true, () => false)) return exe;
+  await files.mkdir(dir, { recursive: true });
+  const scratch = await files.mkdtemp(path.join(dir, "music-beat-build-"));
+  const sourceCopy = path.join(scratch, "music-beat.cs");
+  const compiled = path.join(scratch, "music-beat.exe");
   const csc = path.join(process.env.SystemRoot || "C:\\Windows", "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
-  const result = spawnSync(csc, ["/nologo", "/optimize+", "/target:exe", "/out:" + exe, sourceCopy], { windowsHide: true, timeout: 30000 });
-  if (result.error || result.status !== 0) throw result.error || new Error("Audio level helper could not be compiled");
+  try {
+    await files.writeFile(sourceCopy, source);
+    await promisify(execFile)(csc, ["/nologo", "/optimize+", "/target:exe", "/out:" + compiled, sourceCopy],
+      { windowsHide: true, timeout: 30000 });
+    try { await files.rename(compiled, exe); }
+    catch (error) { await files.access(exe).catch(() => { throw error; }); }
+  } finally {
+    await Promise.all([sourceCopy, compiled].map((file) => files.rm(file, { force: true }).catch(() => {})));
+    await files.rmdir(scratch).catch(() => {});
+  }
   return exe;
 }
 
@@ -78,51 +97,74 @@ function stopRhythmCapture() {
   if (rhythmRetry) { clearTimeout(rhythmRetry); rhythmRetry = null; }
   const proc = rhythmProc; rhythmProc = null;
   if (proc) { try { proc.kill(); } catch (_) { /* Already stopped. */ } }
+  musicMonitor.resetAudio();
 }
 
-function startRhythmCapture() {
-  if (musicStopping || rhythmProc || rhythmRetry || !rhythmEnabled || !musicState.playing || process.platform !== "win32") return;
-  let exe;
-  try { exe = rhythmExe(); }
-  catch (_) { rhythmRetry = setTimeout(() => { rhythmRetry = null; startRhythmCapture(); }, 15000); return; }
+function retryRhythmCapture(delay) {
+  if (!applicationQuitting && rhythmEnabled) {
+    rhythmRetry = setTimeout(() => { rhythmRetry = null; startRhythmCapture(); }, delay);
+  }
+}
+
+async function startRhythmCapture() {
+  if (applicationQuitting || rhythmProc || rhythmRetry || rhythmBuild || !rhythmEnabled || process.platform !== "win32") return;
+  const build = rhythmBuild = rhythmExe();
+  try {
+    const exe = await build;
+    if (!applicationQuitting && rhythmEnabled) captureRhythm(exe);
+  } catch (_) { retryRhythmCapture(15000); }
+  finally { rhythmBuild = null; }
+}
+
+function captureRhythm(exe) {
   const tracker = createBeatTracker();
   const proc = spawn(exe, [String(process.pid)], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
   rhythmProc = proc;
   let buffer = "";
   proc.stdout.setEncoding("utf8");
   proc.stdout.on("data", (chunk) => {
+    if (rhythmProc !== proc) return;
     buffer += chunk;
     let newline;
     while ((newline = buffer.indexOf("\n")) >= 0) {
       const line = buffer.slice(0, newline).trim(); buffer = buffer.slice(newline + 1);
       const parts = line.split(/\s+/);
       if (parts.length !== 3) continue;
-      const event = tracker.update(Number(parts[1]), Number(parts[2]), Number(parts[0]));
-      if (event && rhythmEnabled && musicState.playing) broadcast("system-music-beat", event);
+      const [time, full, low] = parts.map(Number);
+      if (![time, full, low].every(Number.isFinite)) continue;
+      const event = tracker.update(full, low, time);
+      musicMonitor.updateAudio(event, time);
+      publishMusicState();
+      if (event && musicState.playing) broadcast("system-music-beat", event);
     }
   });
   proc.on("error", () => {});
-  proc.on("close", () => {
+  proc.on("close", (code) => {
     if (rhythmProc !== proc) return;
     rhythmProc = null;
-    if (!musicStopping && rhythmEnabled && musicState.playing) {
-      rhythmRetry = setTimeout(() => { rhythmRetry = null; startRhythmCapture(); }, 5000);
-    }
+    musicMonitor.resetAudio();
+    publishMusicState();
+    retryRhythmCapture(code === 2 ? 250 : 5000);
   });
 }
 
-function publishMusicState(available, playing) {
-  if (musicState.available === available && musicState.playing === playing) return;
-  musicState = { available, playing };
+function publishMusicState() {
+  const next = musicMonitor.state();
+  if (musicState.available === next.available && musicState.playing === next.playing) return;
+  musicState = next;
   broadcast("system-music-state", musicState);
-  if (playing) startRhythmCapture(); else stopRhythmCapture();
+}
+
+function updateMusicMedia(raw) {
+  musicMonitor.updateMedia(raw, Date.now());
+  publishMusicState();
 }
 
 function startMusicWatcher() {
-  if (musicStopping || process.platform !== "win32") return;
+  if (applicationQuitting || !rhythmEnabled || musicWatcher || musicRetry || process.platform !== "win32") return;
   let script;
   try { script = fs.readFileSync(path.join(__dirname, "media-watch.ps1"), "utf8"); }
-  catch (_) { publishMusicState(false, false); return; }
+  catch (_) { updateMusicMedia(null); return; }
   const encoded = Buffer.from(script, "utf16le").toString("base64");
   const proc = spawn(psExe(), ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
     { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
@@ -130,29 +172,33 @@ function startMusicWatcher() {
   let buffer = "";
   proc.stdout.setEncoding("utf8");
   proc.stdout.on("data", (chunk) => {
+    if (musicWatcher !== proc) return;
     buffer += chunk;
     let index;
     while ((index = buffer.indexOf("\n")) >= 0) {
       const line = buffer.slice(0, index).trim(); buffer = buffer.slice(index + 1);
-      if (line === "0" || line === "1") publishMusicState(true, musicStable.update(line === "1", Date.now()));
-      else if (line === "unavailable") publishMusicState(false, false);
+      if (line === "0" || line === "1") updateMusicMedia(line === "1");
+      else if (line === "unavailable") updateMusicMedia(null);
     }
   });
   proc.on("error", () => {});
   proc.on("close", () => {
     if (musicWatcher !== proc) return;
     musicWatcher = null;
-    musicStable.reset();
-    publishMusicState(false, false);
-    if (!musicStopping) musicRetry = setTimeout(startMusicWatcher, 15000);
+    updateMusicMedia(null);
+    if (!applicationQuitting && rhythmEnabled) {
+      musicRetry = setTimeout(() => { musicRetry = null; startMusicWatcher(); }, 15000);
+    }
   });
 }
 
 function stopMusicWatcher() {
-  musicStopping = true;
   stopRhythmCapture();
-  if (musicRetry) clearTimeout(musicRetry);
-  if (musicWatcher) { try { musicWatcher.kill(); } catch (_) { /* Already stopped. */ } }
+  if (musicRetry) { clearTimeout(musicRetry); musicRetry = null; }
+  const proc = musicWatcher;
+  musicWatcher = null;
+  if (proc) { try { proc.kill(); } catch (_) { /* Already stopped. */ } }
+  updateMusicMedia(null);
 }
 
 function psExe() {
@@ -217,6 +263,14 @@ function writePref(on) {
   } catch (err) { /* ignore */ }
 }
 
+function readPreviewState() {
+  let saved;
+  try { saved = JSON.parse(fs.readFileSync(previewPath, "utf8")); }
+  catch { /* Existing profiles may have no saved overrides. */ }
+  return Object.fromEntries(Object.entries(previewChoices).map(([key, values]) =>
+    [key, values.includes(saved?.[key]) ? saved[key] : "auto"]));
+}
+
 let cachedAppIcon = null;
 function appIcon() {
   if (!cachedAppIcon) {
@@ -233,14 +287,16 @@ function makeIcon() {
 
 function refreshTrayMenu() {
   if (!tray) return;
-  const on = wallpaperOn || fullscreenFallback;
+  const on = wallpaperOn;
   const dockState = dockTools?.state();
+  const login = loginMenuItem();
   const updateLabel = updatePhase === "checking" ? "正在检查更新…" :
     updatePhase === "downloading" ? `正在下载更新 ${updatePercent}%` :
     updatePhase === "installing" ? "正在启动更新…" :
     updatePhase === "ready" || updatePhase === "confirming" ? `安装更新 v${updateDownload.version}…` : "检查更新…";
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: on ? "恢复窗口" : "铺到桌面", click: () => toggleWallpaper() },
+    ...(login ? [login] : []),
     ...(dockState ? [
       { type: "checkbox", label: "启用塘里 Dock", checked: dockState.settings.enabled, click: (item) => {
         try { dockTools.setEnabled(item.checked); }
@@ -248,7 +304,10 @@ function refreshTrayMenu() {
       } },
       { label: "Dock 设置", click: () => dockTools.showSettings() },
       { label: "全盘搜索", click: () => dockTools.showSearch() },
-      ...(dockState.takeover ? [{ label: "恢复 Windows 任务栏", click: dockTools.stopGuard }] : []),
+      ...(dockState.takeover ? [{ label: "恢复 Windows 任务栏", click: () => {
+        try { dockTools.restoreTaskbar(); }
+        catch (error) { dockTools.report(error); balloon(error.message); }
+      } }] : []),
       { type: "separator" },
     ] : []),
     { label: updateLabel, enabled: !["checking", "downloading", "prompting", "confirming", "installing"].includes(updatePhase), click: () => checkUpdates(true) },
@@ -264,7 +323,7 @@ function ensureTray() {
     tray = new Tray(makeIcon());
     tray.setToolTip("塘里 · 单击打开窗口，右键查看菜单");
     const back = () => {
-      if (wallpaperOn || fullscreenFallback) toggleWallpaper();
+      if (wallpaperOn) toggleWallpaper();
       else if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
     };
     tray.on("click", back);
@@ -288,6 +347,29 @@ function portableExecutable() {
   const file = process.env.PORTABLE_EXECUTABLE_FILE;
   if (!app.isPackaged || process.platform !== "win32" || !file || !path.isAbsolute(file) || path.extname(file).toLowerCase() !== ".exe") return null;
   try { return fs.statSync(file).isFile() ? path.resolve(file) : null; } catch (_) { return null; }
+}
+
+function loginMenuItem() {
+  if (!app.isPackaged || process.platform !== "win32") return null;
+  const executable = process.env.PORTABLE_EXECUTABLE_FILE ? portableExecutable() : process.execPath;
+  if (!executable) return null;
+  // Electron 33 uses this path verbatim when building the Windows Run command.
+  const options = { path: `"${executable}"`, args: [loginArgument] };
+  const name = "TangliDesktopPond";
+  const isEnabled = () => app.getLoginItemSettings(options).launchItems.some((item) =>
+    item.name === name && item.scope === "user" && item.enabled);
+  return {
+    type: "checkbox", label: "开机自启并铺到桌面", checked: isEnabled(), click: (item) => {
+      try {
+        app.setLoginItemSettings({ ...options, name, openAtLogin: item.checked, enabled: item.checked });
+        if (isEnabled() !== item.checked) throw new Error("Windows 未应用开机自启设置");
+      } catch (error) {
+        logWallpaperError(error);
+        balloon("开机自启设置失败，请重试。");
+      }
+      refreshTrayMenu();
+    },
+  };
 }
 
 async function message(options) {
@@ -451,12 +533,16 @@ function parseOk(line) {
 }
 
 function sendState() {
-  broadcast("wallpaper-state", wallpaperOn || fullscreenFallback || wallpaperStarting);
+  broadcast("wallpaper-state", wallpaperOn);
 }
 
 function registerWallpaperHotkey() {
-  if (globalShortcut.isRegistered("F11")) return;
-  globalShortcut.register("F11", () => toggleWallpaper());
+  if (globalShortcut.isRegistered("F11")) return true;
+  try {
+    return globalShortcut.register("F11", () => {
+      if (wallpaperOn) toggleWallpaper();
+    });
+  } catch (err) { logWallpaperError(err); return false; }
 }
 
 function unregisterWallpaperHotkey() {
@@ -465,7 +551,7 @@ function unregisterWallpaperHotkey() {
 
 function logWallpaperError(err) {
   try {
-    fs.writeFileSync(path.join(app.getPath("userData"), "wallpaper-error.log"), String(err && err.stack || err));
+    fs.writeFileSync(path.join(app.getPath("userData"), "wallpaper-error.log"), new Date().toISOString() + "\n" + String(err && err.stack || err));
   } catch (e) { /* ignore */ }
 }
 
@@ -513,6 +599,16 @@ const DESK_BOOT = `window.__desk=function(type,x,y,b){
   var el=document.elementFromPoint(x,y);
   if(!el) return;
   var base={bubbles:true,cancelable:true,composed:true,clientX:x,clientY:y,button:b,view:window};
+  if(type==="tap"){
+    if(el.id!=="pond") return;
+    window.__desk("down",x,y,0);
+    window.__desk("up",x,y,0);
+    return;
+  }
+  if(type==="cancel"){
+    window.dispatchEvent(new PointerEvent("pointercancel",base));
+    return;
+  }
   if(type==="move"){
     el.dispatchEvent(new PointerEvent("pointermove",Object.assign({},base,{buttons:0})));
     el.dispatchEvent(new MouseEvent("mousemove",Object.assign({},base,{buttons:0})));
@@ -532,13 +628,22 @@ const DESK_BOOT = `window.__desk=function(type,x,y,b){
     return;
   }
   if(type==="wheel"){
-    el.dispatchEvent(new WheelEvent("wheel",Object.assign({},base,{deltaY:b})));
+    if(!el.dispatchEvent(new WheelEvent("wheel",Object.assign({},base,{deltaY:b})))) return;
+    // A synthetic wheel event does not perform Chromium's default scroll.
+    for(var target=el;target;target=target.parentElement){
+      var style=getComputedStyle(target);
+      if(!/^(auto|scroll)$/.test(style.overflowY)) continue;
+      var before=target.scrollTop;
+      target.scrollTop+=b;
+      if(target.scrollTop!==before || style.overscrollBehaviorY!=="auto") break;
+    }
   }
 };
 undefined;`;
 
 function installDeskClient(target = win) {
   if (!target || target.isDestroyed()) return Promise.resolve();
+  if (deskProc) target.webContents.send("wallpaper:track-controls", true);
   return target.webContents.executeJavaScript(DESK_BOOT).catch(() => {});
 }
 
@@ -573,9 +678,33 @@ function stopDeskInput() {
   deskProc = null;
   deskBuf = "";
   deskHover = null;
+  for (const entry of wallpaperWindows.values()) {
+    if (!entry.window.isDestroyed()) entry.window.webContents.send("wallpaper:track-controls", false);
+  }
   if (!proc) return;
   try { proc.kill(); } catch (err) { /* ignore */ }
 }
+
+function sendDeskRegions() {
+  if (!deskProc?.stdin.writable) return;
+  const regions = [];
+  for (const { rect, controlRegions = [] } of wallpaperWindows.values()) {
+    for (const [l, t, r, b] of controlRegions) {
+      regions.push([Math.floor(rect.x + l * rect.width), Math.floor(rect.y + t * rect.height),
+        Math.ceil(rect.x + r * rect.width), Math.ceil(rect.y + b * rect.height)].join(","));
+    }
+  }
+  deskProc.stdin.write(regions.join(";") + "\n");
+}
+
+ipcMain.on("wallpaper:control-regions", (event, regions) => {
+  if (!fromPond(event) || !Array.isArray(regions) || regions.length > 32 ||
+      !regions.every(r => Array.isArray(r) && r.length === 4 && r.every(Number.isFinite))) return;
+  const entry = [...wallpaperWindows.values()].find(e => !e.window.isDestroyed() && e.window.webContents === event.sender);
+  if (!entry) return;
+  entry.controlRegions = regions;
+  sendDeskRegions();
+});
 
 function retryDeskInput(error) {
   if (error) logWallpaperError(error);
@@ -640,8 +769,11 @@ function startDeskInput() {
     const entries = [...wallpaperWindows.values()].filter((entry) => !entry.window.isDestroyed());
     if (!entries.length) return;
     const screens = entries.map(({ window, rect }) => [hwndOf(window), rect.x, rect.y, rect.width, rect.height].join(",")).join(";");
-    const proc = spawn(exe, [hwndOf(entries[0].window), String(process.pid), screens], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const proc = spawn(exe, [hwndOf(entries[0].window), String(process.pid), screens], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     deskProc = proc;
+    proc.stdin.on("error", () => {}); // The helper can exit while a resize is in flight.
+    sendDeskRegions();
+    for (const entry of entries) entry.window.webContents.send("wallpaper:track-controls", true);
     let errorOutput = "";
     proc.stderr.on("data", (chunk) => { errorOutput = (errorOutput + chunk.toString("utf8")).slice(-4000); });
     proc.stdout.setEncoding("utf8");
@@ -721,6 +853,7 @@ async function createWallpaperWindow(display) {
   target.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   try {
     await target.loadFile(path.join(__dirname, "web", "index.html"));
+    target.webContents.on("did-finish-load", () => installDeskClient(target));
     await attachWallpaperWindow(target, display);
     // Native ShowWindow alone does not update Chromium's own window lifecycle.
     // Explicitly show each additional renderer, then restore desktop z-order.
@@ -751,8 +884,8 @@ async function clearWallpaperWindows() {
   }
 }
 
-async function enterWallpaper() {
-  savedBounds = win.getBounds();
+async function enterWallpaper(atLogin) {
+  savedBounds = win.getNormalBounds();
   savedMaximized = win.isMaximized() || win.isFullScreen();
   savedMinimumSize = win.getMinimumSize();
   await waitUnmaximize();
@@ -767,23 +900,34 @@ async function enterWallpaper() {
     const displays = await getWallpaperDisplays();
     if (!displays.length) throw new Error("No displays available");
     win.setBounds(displays[0].bounds);
-    await attachWallpaperWindow(win, displays[0]);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await attachWallpaperWindow(win, displays[0]);
+        break;
+      } catch (error) {
+        if (error.message !== "ERR no-host" || attempt >= (atLogin ? 5 : 2)) throw error;
+        await delay(1000);
+        if (applicationQuitting || !win || win.isDestroyed()) return;
+      }
+    }
     for (const display of displays.slice(1)) await createWallpaperWindow(display);
+    win.showInactive();
+    await moveWallpaperWindow(wallpaperWindows.get(displays[0].id), displays[0]);
     wallpaperOn = true;
-    fullscreenFallback = false;
     detachDone = false;
     writePref(true);
     ensureTray();
     refreshTrayMenu();
-    registerWallpaperHotkey();
+    const canRestoreWithF11 = registerWallpaperHotkey();
     sendState();
-    win.showInactive();
-    await moveWallpaperWindow(wallpaperWindows.get(displays[0].id), displays[0]);
     startDeskInput();
-    balloon("已铺到所有屏幕。托盘图标或 F11 可以恢复窗口。");
+    const message = canRestoreWithF11 ? "已铺到桌面，按 F11 或点击托盘图标可恢复窗口。" :
+      "已铺到桌面。全局 F11 不可用，点击塘里托盘图标可恢复窗口。";
+    broadcast("wallpaper:notice", message);
+    balloon(message);
   } catch (error) {
     await clearWallpaperWindows();
-    if (savedMinimumSize && !win.isDestroyed()) win.setMinimumSize(...savedMinimumSize);
+    if (savedMinimumSize && win && !win.isDestroyed()) win.setMinimumSize(...savedMinimumSize);
     throw error;
   } finally { wallpaperStarting = false; }
 }
@@ -840,20 +984,6 @@ function scheduleDisplayRefresh() {
   displayRefreshTimer = setTimeout(() => { displayRefreshTimer = null; refreshWallpaperDisplays(); }, 350);
 }
 
-async function enterFullscreenFallback() {
-  fullscreenFallback = true;
-  wallpaperOn = false;
-  // Maximizing preserves access to the Windows taskbar when desktop attachment fails.
-  win.setSkipTaskbar(false);
-  win.maximize();
-  win.setMenuBarVisibility(false);
-  ensureTray();
-  refreshTrayMenu();
-  registerWallpaperHotkey();
-  balloon("没能铺到桌面图标下面，已最大化窗口并保留任务栏。按 F11 恢复窗口。");
-  sendState();
-}
-
 function detachSync() {
   stopDeskInput();
   if (displayRefreshTimer) { clearTimeout(displayRefreshTimer); displayRefreshTimer = null; }
@@ -870,7 +1000,7 @@ function detachSync() {
   wallpaperWindows.clear();
 }
 
-async function leaveSpecial() {
+async function leaveSpecial(savePreference = true, activate = true) {
   dockDesktopShown = false;
   stopDeskInput();
   unregisterWallpaperHotkey();
@@ -881,47 +1011,49 @@ async function leaveSpecial() {
       detachDone = true;
       await clearWallpaperWindows();
     }
-    if (fullscreenFallback && !win.isDestroyed()) {
-      if (win.isFullScreen()) win.setFullScreen(false);
-      if (!savedMaximized && win.isMaximized()) await waitUnmaximize();
-    }
   } finally {
-    fullscreenFallback = false;
     wallpaperOn = false;
     detachDone = false;
     if (win && !win.isDestroyed()) {
       win.setSkipTaskbar(false);
       win.setMenuBarVisibility(false);
       if (savedMinimumSize) win.setMinimumSize(...savedMinimumSize);
+      if (savedBounds) win.setBounds(savedBounds);
       if (savedMaximized) win.maximize();
-      else if (savedBounds) win.setBounds(savedBounds);
-      win.show();
-      win.focus();
+      if (activate) { win.show(); win.focus(); }
+      else win.showInactive();
       sendState();
     }
     refreshTrayMenu();
     savedMinimumSize = null;
-    writePref(false);
+    if (savePreference) writePref(false);
   }
 }
 
-async function toggleWallpaper() {
-  if (toggleBusy || !win || win.isDestroyed()) return { on: wallpaperOn || fullscreenFallback };
+async function toggleWallpaper(atLogin = false) {
+  if (toggleBusy || !win || win.isDestroyed()) return { on: wallpaperOn };
   toggleBusy = true;
   try {
     while (displayRefreshBusy) await delay(50);
-    if (wallpaperOn || fullscreenFallback) {
+    if (wallpaperOn) {
       await leaveSpecial();
     } else {
+      broadcast("wallpaper:notice", "正在将鱼塘铺到桌面…");
       try {
-        await enterWallpaper();
+        await enterWallpaper(atLogin);
       } catch (err) {
         logWallpaperError(err);
-        win.setSkipTaskbar(false);
-        await enterFullscreenFallback();
+        if (applicationQuitting || !win || win.isDestroyed()) return { on: false };
+        await leaveSpecial(false, !atLogin);
+        const reason = /ERR no-host/.test(err.message) ? "Windows 桌面尚未就绪" :
+          /host-coverage|monitor|display|ERR bounds/i.test(err.message) ? "未能匹配显示器和桌面范围" :
+          "Windows 未完成桌面挂载";
+        const message = reason + "，已恢复窗口。可按 F11 重试，详情见 wallpaper-error.log。";
+        broadcast("wallpaper:notice", message);
+        balloon(message);
       }
     }
-    return { on: wallpaperOn || fullscreenFallback };
+    return { on: wallpaperOn };
   } finally {
     setTimeout(() => { toggleBusy = false; }, 350);
   }
@@ -937,11 +1069,12 @@ async function showDockDesktop(request) {
 }
 
 function createWindow() {
+  const workArea = screen.getPrimaryDisplay().workAreaSize;
   win = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    minWidth: 1024,
-    minHeight: 680,
+    width: Math.min(1280, workArea.width),
+    height: Math.min(800, workArea.height),
+    minWidth: Math.min(360, workArea.width),
+    minHeight: Math.min(320, workArea.height),
     title: "塘里",
     icon: appIcon(),
     backgroundColor: "#4fc2b4",
@@ -960,9 +1093,13 @@ function createWindow() {
   win.webContents.on("did-finish-load", () => { installDeskClient(); });
 
   win.once("ready-to-show", () => {
-    if (readPref()) {
+    const atLogin = process.platform === "win32" && process.argv.includes(loginArgument);
+    let restoringWallpaper;
+    if (atLogin) {
+      restoringWallpaper = toggleWallpaper(true);
+    } else if (readPref()) {
       win.show();
-      toggleWallpaper();
+      restoringWallpaper = toggleWallpaper();
     } else {
       win.maximize();
       win.show();
@@ -974,13 +1111,7 @@ function createWindow() {
       ensureUpdatedPortableShortcut();
     }
     markUpdateReady();
-  });
-
-  win.webContents.on("before-input-event", (event, input) => {
-    if (input.type === "keyDown" && input.key === "F11") {
-      event.preventDefault();
-      if (!wallpaperOn && !fullscreenFallback) toggleWallpaper();
-    }
+    Promise.resolve(restoringWallpaper).then(() => dockTools?.restoreSavedTakeover()).catch(logWallpaperError);
   });
 
   win.on("close", () => detachSync());
@@ -1026,12 +1157,16 @@ async function sweepPortableLeftovers() {
 }
 
 ipcMain.handle("wallpaper:toggle", () => toggleWallpaper());
-ipcMain.handle("wallpaper:state", () => ({ on: wallpaperOn || fullscreenFallback || wallpaperStarting }));
+ipcMain.handle("wallpaper:state", () => ({ on: wallpaperOn }));
 ipcMain.handle("update:check", () => checkUpdates(true));
 ipcMain.handle("music:state", () => musicState);
-ipcMain.handle("music:rhythm-enabled", (_event, enabled) => {
+ipcMain.handle("music:rhythm-enabled", (event, enabled) => {
+  if (!fromPond(event)) return rhythmEnabled;
   rhythmEnabled = !!enabled;
-  if (rhythmEnabled) startRhythmCapture(); else stopRhythmCapture();
+  if (rhythmEnabled) {
+    startMusicWatcher();
+    void startRhythmCapture();
+  } else stopMusicWatcher();
   return rhythmEnabled;
 });
 ipcMain.handle("scene:preview-state", () => ({ ...previewState }));
@@ -1082,18 +1217,26 @@ ipcMain.handle("journal:submit", (event, text) => {
     journalEditor.close();
   }
 });
-ipcMain.on("scene:preview", (_event, key, value) => {
-  const choices = {
-    weather: ["auto", "clear", "wind", "rain", "snow", "drizzle"],
-    season: ["auto", "spring", "summer", "autumn", "winter"],
-    time: ["auto", "dawn", "noon", "dusk", "night", "fast"],
-    moon: ["auto", "crescent", "first", "full", "last", "waning"],
-    music: ["auto", "show", "ring", "lotus", "heart", "double", "spiral"],
-  };
-  if (!Object.prototype.hasOwnProperty.call(choices, key) || !choices[key].includes(value)) return;
+ipcMain.on("scene:preview", (event, key, value) => {
+  if (!fromPond(event) || !Object.hasOwn(previewChoices, key) || !previewChoices[key].includes(value) || previewState[key] === value) return;
   previewState[key] = value;
+  try {
+    fs.writeFileSync(previewPath + ".tmp", JSON.stringify(previewState), "utf8");
+    fs.renameSync(previewPath + ".tmp", previewPath);
+  } catch (error) { logWallpaperError(error); }
   broadcast("scene:preview", { key, value });
   if (key === "time") updateDockTime();
+});
+
+// A focused Dock/settings window receives its own keyboard events. Listen on
+// every Tangli window without reserving other programs' F11 in windowed mode.
+app.on("browser-window-created", (_event, window) => {
+  window.webContents.on("before-input-event", (event, input) => {
+    if (input.type !== "keyDown" || (input.key !== "F11" && input.code !== "F11") ||
+        input.control || input.alt || input.shift || input.meta) return;
+    event.preventDefault();
+    if (!input.isAutoRepeat) toggleWallpaper();
+  });
 });
 
 app.whenReady().then(() => {
@@ -1119,6 +1262,7 @@ app.whenReady().then(() => {
       },
     });
     dockTools.start();
+    updateDockTime();
   }
   ensureTray();
   screen.on("display-added", scheduleDisplayRefresh);
@@ -1126,7 +1270,6 @@ app.whenReady().then(() => {
   screen.on("display-metrics-changed", scheduleDisplayRefresh);
   trayMonitor = setInterval(ensureTray, 30000);
   createWindow();
-  startMusicWatcher();
   if (app.isPackaged) {
     updateStartupTimer = setTimeout(() => checkUpdates(false), 20000);
     updateInterval = setInterval(() => checkUpdates(false), 6 * 60 * 60 * 1000);

@@ -55,3 +55,39 @@ test("lower rendering detail keeps the same fish motion while drawing fewer slic
   const end = rects[7];
   assert.ok(Math.abs(end[1] + end[3] - image.width) < 1e-8);
 });
+
+test("every species alternates thrust and glide, brakes for food and accelerates when startled", () => {
+  for (const { id } of require("../web/fish-species.js").species) {
+    const swim = motion.create(60, 0, () => 0.5);
+    let low = 1, high = 0;
+    const step = (boost, brake) => motion.advance(swim, 60, 1, boost, 1 / 60, id, () => 0.5, brake);
+    for (let i = 0; i < 240; i++) {
+      step(false, 0);
+      low = Math.min(low, swim.effort); high = Math.max(high, swim.effort);
+    }
+    assert.ok(low < 0.15 && high > 0.9, id);
+    for (let i = 0; i < 120; i++) step(false, 1);
+    assert.ok(swim.speed > 4 && swim.speed < 23, id);
+    for (let i = 0; i < 60; i++) step(true, 0);
+    assert.ok(swim.speed > 60, id);
+  }
+});
+
+test("turn history survives wrap-around and low frame rates without stretching the body", () => {
+  const tail = (fps) => {
+    const m = motion.create(60, 1, () => 0.5);
+    motion.recordHeading(m, 3, 0);
+    for (let i = 1; i <= fps; i++) {
+      const a = 3 + 1.35 * i / fps;
+      motion.recordHeading(m, Math.atan2(Math.sin(a), Math.cos(a)), 1 / fps);
+    }
+    const pose = motion.spine(m, "koi", { x0: -78, x1: 48 }, 22, new Float64Array(92));
+    for (let j = 0; j < 88; j += 4) {
+      assert.ok(Math.abs(Math.hypot(pose[j] - pose[j + 4], pose[j + 1] - pose[j + 5]) - 126 / 22) < 1e-8);
+    }
+    assert.ok(pose[1] > 10);
+    return pose[1];
+  };
+  assert.ok(Math.abs(tail(20) - tail(60)) < 0.001);
+  assert.ok(Math.abs(tail(30) - tail(60)) < 0.001);
+});

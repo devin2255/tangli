@@ -10,7 +10,7 @@
   function text(value) { info.textContent = value; }
   const help = () => text("用 D: 限定盘符，ext:pdf 限定扩展名");
   function setScope() {
-    const local = drives.map((drive) => drive.root + (drive.state === "scanning" ? " 扫描中" : drive.state === "offline" ? " 暂不可用" : "")).join("、");
+    const local = drives.map((drive) => drive.root + ({ idle: " 待搜索", scanning: " 扫描中", paused: " 内存不足，已暂停扫描", offline: " 暂不可用" }[drive.state] || "")).join("、");
     const names = [...sources, ...(local ? ["塘里本地索引 " + local] : [])];
     scope.textContent = names.length ? names.join("　·　") : "本地搜索，可在右上角选择需要索引的盘符。";
   }
@@ -80,8 +80,8 @@
     if (!rows.length && q.value.trim()) {
       const empty = document.createElement("p");
       empty.className = "empty";
-      empty.textContent = drives.some((drive) => drive.state === "scanning")
-        ? "当前没有匹配结果。盘符扫描完成后可重试。" : "当前搜索范围内没有匹配结果。";
+      empty.textContent = drives.some((drive) => drive.state === "paused") ? "可用内存不足，本地扫描暂停。内存恢复后会自动续扫。"
+        : drives.some((drive) => drive.state === "scanning") ? "正在建立本地索引，扫描后会自动更新结果。" : "当前搜索范围内没有匹配结果。";
       container.append(empty);
     }
     if (rows.length) text(`显示 ${rows.length} 项`);
@@ -142,7 +142,13 @@
   document.getElementById("close").onclick = () => api.hideSearch();
   document.getElementById("configure").onclick = () => api.openSettings();
   api.onFocus(() => { q.focus(); q.select(); });
-  api.onIndex((value) => { drives = value; setScope(); });
+  api.onIndex((value) => {
+    const ready = value.some((drive) => drive.state === "ready" && drives.some((previous) =>
+      previous.root === drive.root && ["scanning", "paused"].includes(previous.state)));
+    drives = value;
+    setScope();
+    if (ready && document.visibilityState === "visible" && category !== "app" && q.value.trim()) searchNow();
+  });
   api.onError(text);
   api.indexStatus().then((value) => { drives = value; setScope(); }).catch(() => {});
   q.focus();

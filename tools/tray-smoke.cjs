@@ -16,7 +16,7 @@ app.whenReady().then(() => {
   win.show = () => {}; win.showInactive = () => {}; win.focus = () => {};
   setTimeout(async () => {
     try {
-      const state = () => ({ alive: !!tray && !tray.isDestroyed(), wallpaperOn, fullscreenFallback });
+      const state = () => ({ alive: !!tray && !tray.isDestroyed(), wallpaperOn });
       const before = state();
       runPs = async (args) => {
         const action = args[args.indexOf("-Action") + 1];

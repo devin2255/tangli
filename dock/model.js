@@ -55,7 +55,7 @@ function normalizeSettings(value = {}) {
     .map((root) => root.toUpperCase());
   return {
     enabled: value.enabled === true,
-    material: choose("material", ["frosted", "transparent", "solid"]),
+    material: choose("material", ["frosted", "transparent", "solid", "lotus"]),
     layout: choose("layout", ["floating", "full"]),
     edge: choose("edge", ["bottom", "left", "right"]),
     displayId: Number.isSafeInteger(value.displayId) ? value.displayId : null,
@@ -64,21 +64,25 @@ function normalizeSettings(value = {}) {
     magnify: value.magnify === true,
     autohide: value.autohide === true,
     followPond: value.followPond === true,
+    takeover: value.takeover === true,
     pins: [...pins.values()],
     indexRoots: [...new Set(roots)].sort(),
   };
 }
 
-function dockGeometry(display, settings, itemCount) {
+function dockGeometry(display, settings, appCount) {
   const area = display.workArea;
   const edge = settings.edge;
   const full = settings.layout === "full";
   const vertical = edge !== "bottom";
   const gap = full ? 0 : 7;
-  const thickness = settings.iconSize + 20;
+  const iconThickness = Math.ceil((settings.iconSize - 4) * 1.5) + 4;
+  const thickness = Math.max(settings.iconSize + 20, settings.magnify ? iconThickness : 0);
   const room = (vertical ? area.height : area.width) - gap * 2;
-  // Three compact utility buttons, Start, app slots, and the group separators.
-  const desired = Math.max(0, itemCount - 4) * (settings.iconSize + 9) + 4 * (settings.iconSize + 1) + 34;
+  // Five compact utility buttons, Start, app slots, and the group separators.
+  const ornamentSpace = settings.material === "lotus" ? 64 : 0;
+  const magnifySpace = settings.magnify && appCount > 0 ? 24 : 0;
+  const desired = appCount * (settings.iconSize + 9) + 6 * (settings.iconSize + 1) + 34 + ornamentSpace + magnifySpace;
   const length = Math.max(1, full ? room : Math.min(room, Math.max(180, desired)));
   const width = vertical ? thickness : length;
   const height = vertical ? length : thickness;
@@ -110,4 +114,22 @@ function groupWindows(windows, pins) {
   return [...groups.values()];
 }
 
-module.exports = { defaults, normalizePin, normalizeSettings, pathKey, dockGeometry, groupWindows };
+function anchoredPanelBounds(dock, anchor, area, edge, preferredWidth, preferredHeight) {
+  const gap = 8;
+  const across = edge === "left" ? area.x + area.width - dock.x - dock.width - gap
+    : edge === "right" ? dock.x - area.x - gap : area.width;
+  const above = edge === "bottom" ? dock.y - area.y - gap : area.height;
+  const width = Math.max(1, Math.min(preferredWidth, area.width, across));
+  const height = Math.max(1, Math.min(preferredHeight, area.height, above));
+  const centerX = dock.x + anchor.x + anchor.width / 2;
+  const centerY = dock.y + anchor.y + anchor.height / 2;
+  const x = edge === "left" ? dock.x + dock.width + gap : edge === "right" ? dock.x - width - gap : centerX - width / 2;
+  const y = edge === "bottom" ? dock.y - height - gap : centerY - height / 2;
+  return {
+    x: Math.round(Math.max(area.x, Math.min(x, area.x + area.width - width))),
+    y: Math.round(Math.max(area.y, Math.min(y, area.y + area.height - height))),
+    width, height,
+  };
+}
+
+module.exports = { defaults, normalizePin, normalizeSettings, pathKey, dockGeometry, groupWindows, anchoredPanelBounds };

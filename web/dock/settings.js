@@ -24,7 +24,9 @@
       box.checked = state.settings.indexRoots.includes(root);
       box.onchange = () => { categoriesDirty = true; };
       const info = statuses.find((item) => item.root === root);
-      const hint = info ? info.state === "ready" ? ` · ${info.count.toLocaleString()} 项` : info.state === "scanning" ? " · 扫描中" : " · 暂不可用" : "";
+      const hint = info ? {
+        idle: " · 搜索时启动", ready: ` · ${info.count.toLocaleString()} 项`, scanning: " · 扫描中", paused: " · 内存不足，已暂停扫描", offline: " · 暂不可用",
+      }[info.state] || "" : "";
       label.append(box, ` ${root} ${name}${hint}`);
       return label;
     }));
@@ -49,13 +51,13 @@
     $("displayId").value ||= "";
     $("size-readout").textContent = s.iconSize + " px";
     $("opacity-readout").textContent = s.opacity + "%";
-    $("opacity").disabled = s.material !== "frosted";
+    $("opacity").disabled = !["frosted", "lotus"].includes(s.material);
     for (const key of ["layout", "edge", "displayId", "iconSize"]) $(key).disabled = value.takeover;
     $("shortcut").textContent = value.shortcut ? "全局搜索 Ctrl+Alt+K" : "全局搜索快捷键被占用，可从 Dock 或托盘打开。";
     $("takeover-status").textContent = value.takeover
-      ? "接管已启用。窗口最大化时，居中 Dock 会收起，鼠标移到停靠边缘即可唤出。按 Ctrl+Alt+Shift+T 可恢复原任务栏。"
+      ? "接管已启用，桌面图标暂时隐藏。窗口最大化时，居中 Dock 会收起，鼠标移到停靠边缘即可唤出。按 Ctrl+Alt+Shift+T 退出接管。"
       : value.displays.length > 1 ? "连接多个显示器时使用并存模式。"
-      : "接管时隐藏 Windows 任务栏和桌面回收站。窗口可以最大化到屏幕边缘，居中 Dock 会自动收起。";
+      : "接管期间隐藏 Windows 任务栏和所有桌面图标，退出接管后恢复原显示状态。窗口可以最大化到屏幕边缘，居中 Dock 会自动收起。";
     $("takeover").textContent = value.takingOver ? "正在接管…" : value.takeover ? "恢复 Windows 任务栏" : "接管任务栏";
     $("takeover").disabled = value.takingOver || (!value.takeover && (!s.enabled || value.displays.length !== 1));
     renderDrives();
@@ -66,7 +68,7 @@
       render(value);
       if (text) status(text);
     }).catch((error) => {
-      status(error.message);
+      status(error.message.replace(/^Error invoking remote method 'tangli:dock:[^']+': Error: /, ""));
       if (state) render(state);
     });
   }
@@ -92,6 +94,7 @@
   $("takeover").onclick = () => {
     if (!state) return;
     if (!state.takeover && !window.confirm("让塘里 Dock 接管任务栏？可随时在这里恢复，也可按 Ctrl+Alt+Shift+T。")) return;
+    status("");
     update(api.takeover(!state.takeover));
   };
   $("save-index").onclick = () => {

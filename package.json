@@ -38,7 +38,7 @@
       "assets/**",
       "web/**"
     ],
-    "asarUnpack": ["dock/index-worker.js", "dock/search-model.js"],
+    "asarUnpack": ["dock/index-worker.js", "dock/native.js"],
     "win": {
       "target": [
         "portable"

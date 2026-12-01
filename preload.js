@@ -1,8 +1,43 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
+// Only the visible pond controls need exclusive desktop mouse input.
+// Report normalized rectangles so the main process can map each monitor's DPI.
+let stopDeskRegions;
+ipcRenderer.on("wallpaper:track-controls", (_event, enabled) => {
+  stopDeskRegions?.();
+  stopDeskRegions = null;
+  if (!enabled) return;
+  const controls = document.querySelectorAll("#journal, #demo-menu, #menu, .overlay");
+  let last = "";
+  function report() {
+    if (!innerWidth || !innerHeight) return;
+    const regions = [];
+    for (const el of controls) {
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height) regions.push([r.left / innerWidth, r.top / innerHeight, r.right / innerWidth, r.bottom / innerHeight]);
+    }
+    const key = JSON.stringify(regions);
+    if (key === last) return;
+    last = key;
+    ipcRenderer.send("wallpaper:control-regions", regions);
+  }
+  const resize = new ResizeObserver(report), mutations = new MutationObserver(report);
+  for (const el of controls) {
+    resize.observe(el);
+    mutations.observe(el, { attributes: true });
+  }
+  window.addEventListener("resize", report);
+  stopDeskRegions = () => {
+    resize.disconnect(); mutations.disconnect();
+    window.removeEventListener("resize", report);
+  };
+  report();
+});
+
 contextBridge.exposeInMainWorld("wallpaper", {
   toggle: () => ipcRenderer.invoke("wallpaper:toggle"),
   state: () => ipcRenderer.invoke("wallpaper:state"),
+  onNotice: (cb) => ipcRenderer.on("wallpaper:notice", (_event, message) => cb(message)),
   onChange: (cb) => {
     ipcRenderer.on("wallpaper-state", (_event, on) => cb(!!on));
   },

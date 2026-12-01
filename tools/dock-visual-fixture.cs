@@ -86,7 +86,7 @@ internal sealed class TestPlate : Form
         return 0;
     }
 
-    private static int ReadBin(string name)
+    private static int ReadDesktopIcons(string name)
     {
         foreach (string cls in new[] { "Progman", "WorkerW" }) {
             IntPtr parent = IntPtr.Zero;
@@ -95,6 +95,11 @@ internal sealed class TestPlate : Form
                 if (view == IntPtr.Zero) continue;
                 IntPtr list = FindWindowEx(view, IntPtr.Zero, "SysListView32", null);
                 if (list == IntPtr.Zero) continue;
+                if (!IsWindowVisible(list) || name == null)
+                {
+                    Console.WriteLine(IsWindowVisible(list) ? "visible" : "hidden");
+                    return 0;
+                }
                 var desktop = AutomationElement.FromHandle(list);
                 var item = desktop.FindFirst(TreeScope.Children, new PropertyCondition(AutomationElement.NameProperty, name));
                 Console.WriteLine(item == null ? "hidden" : "visible");
@@ -109,6 +114,7 @@ internal sealed class TestPlate : Form
     {
         SetProcessDpiAwarenessContext(new IntPtr(-4));
         if (args[0] == "max") return MeasureMaximized(args.Length > 1 && args[1] == "hold");
+        if (args[0] == "shortcut-marker") { File.WriteAllText(args[1], "launched"); return 0; }
         if (args[0] == "pixel")
         {
             using (var image = new Bitmap(1, 1))
@@ -121,13 +127,59 @@ internal sealed class TestPlate : Form
             return 0;
         }
         if (args[0] == "hide") return ShowWindowAsync(new IntPtr(Int64.Parse(args[1])), 0) ? 0 : 1;
+        if (args[0] == "reshow-taskbar")
+        {
+            var clock = Stopwatch.StartNew();
+            Console.WriteLine("watching");
+            while (!File.Exists(args[1]))
+            {
+                if (clock.ElapsedMilliseconds > 10000) return 1;
+                System.Threading.Thread.Sleep(10);
+            }
+            IntPtr taskbar = FindWindow("Shell_TrayWnd", null);
+            if (taskbar == IntPtr.Zero) return 1;
+            clock.Restart();
+            while (clock.ElapsedMilliseconds < 850)
+            {
+                ShowWindowAsync(taskbar, 8);
+                System.Threading.Thread.Sleep(12);
+            }
+            return 0;
+        }
+        if (args[0] == "tray-fixture")
+        {
+            string name = args[1];
+            string events = args[2];
+            using (var menu = new ContextMenuStrip())
+            using (var icon = new NotifyIcon { Text = name, Icon = SystemIcons.Information, ContextMenuStrip = menu, Visible = true })
+            {
+                menu.Items.Add("Tray fixture menu");
+                menu.Opening += delegate { File.AppendAllText(events, "context\n"); };
+                icon.MouseClick += delegate(object sender, MouseEventArgs e) {
+                    if (e.Button == MouseButtons.Left) File.AppendAllText(events, "invoke\n");
+                };
+                Application.Run();
+            }
+            return 0;
+        }
         if (args[0] == "foreground")
         {
-            using (var window = new Form { Text = "Tangli foreground fixture", StartPosition = FormStartPosition.CenterScreen })
+            using (var window = new Form { Text = args.Length > 1 ? args[1] : "Tangli foreground fixture", StartPosition = FormStartPosition.CenterScreen })
             {
                 window.Shown += delegate { ShowWindow(window.Handle, 5); window.Activate(); };
                 Application.Run(window);
             }
+            return 0;
+        }
+        if (args[0] == "preview-button")
+        {
+            IntPtr preview = FindWindow(null, "选择窗口");
+            if (!IsWindowVisible(preview)) { Console.Error.WriteLine("Preview is not visible"); return 1; }
+            IntPtr button = FindWindowEx(preview, IntPtr.Zero, null, args[1]);
+            Rect bounds;
+            if (!GetWindowRect(button, out bounds)) { Console.Error.WriteLine("Preview button is absent"); return 1; }
+            Console.WriteLine(new JavaScriptSerializer().Serialize(new[] {
+                (bounds.Left + bounds.Right) / 2, (bounds.Top + bounds.Bottom) / 2 }));
             return 0;
         }
         if (args[0] == "cursor")
@@ -136,13 +188,20 @@ internal sealed class TestPlate : Form
             else if (!SetCursorPos(Int32.Parse(args[1]), Int32.Parse(args[2]))) return 1;
             else if (args.Length > 3)
             {
-                mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+                bool right = args[3] == "right";
+                mouse_event(right ? 8U : 2U, 0, 0, 0, UIntPtr.Zero);
                 System.Threading.Thread.Sleep(50);
-                mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+                mouse_event(right ? 16U : 4U, 0, 0, 0, UIntPtr.Zero);
             }
             return 0;
         }
-        if (args[0] == "bin") return ReadBin(args[1]);
+        if (args[0] == "desktop-icons") return ReadDesktopIcons(args.Length > 1 ? args[1] : null);
+        if (args[0] == "tray-overflow")
+        {
+            Console.WriteLine(IsWindowVisible(FindWindow("NotifyIconOverflowWindow", null)) ||
+                IsWindowVisible(FindWindow("TopLevelWindowForOverflowXamlIsland", null)));
+            return 0;
+        }
         if (args[0] == "plate") { Application.Run(new TestPlate(args[1], args[2])); return 0; }
         IntPtr shell = FindWindow("Shell_TrayWnd", null);
         IntPtr hwnd = IntPtr.Zero;

@@ -62,6 +62,7 @@
   let fog = [];
   let nextNum = 1;
   let configuredFishCounts = PondFish.defaults();
+  let configuredFishSize = PondFish.size.normal;
   let reservedCustomNums = new Set();
   let onEat = null;
   let onRoster = null;
@@ -1415,6 +1416,8 @@
         fish.artVariant = Math.floor(rand() * 3);
       }
     }
+    fish.baseScale = fish.scale;
+    fish.scale *= configuredFishSize / 100;
     applyFishSprite(fish);
     return fish;
   }
@@ -1450,12 +1453,15 @@
     }
     if (x1 < x0 || y1 < y0) return;
     const sw = x1 - x0 + 1, sh = y1 - y0 + 1;
+    // Keep the body scale when replacing art whose splayed fins used to determine its height.
+    const fitHeight = Math.max(sh, source.height * (art.minFitHeight || 0));
     const filters = ["none", "brightness(0.92) saturate(0.92)", "brightness(1.08) saturate(1.08)"];
     art.variants = filters.map((filter) => {
       const c = makeCanvas((KOI.x1 - KOI.x0) * KOI.res, KOI.hh * 2 * KOI.res);
       const g = c.getContext("2d");
-      const k = Math.min((c.width - 12) / sw, (c.height - 12) / sh);
+      const k = Math.min((c.width - 12) / sw, (c.height - 12) / fitHeight);
       const dw = sw * k, dh = sh * k;
+      art.noseX = (KOI.x0 + KOI.x1) / 2 + dw / (2 * KOI.res);
       g.filter = filter;
       g.drawImage(source, x0, y0, sw, sh, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
       g.filter = "none";
@@ -1465,10 +1471,10 @@
   }
 
   PondFish.species.filter((item) => item.image).forEach((item) => {
-    const art = { id: item.id, img: new Image(), variants: null };
+    const art = { id: item.id, img: new Image(), variants: null, minFitHeight: item.minFitHeight };
     speciesArt[item.id] = art;
-    art.img.onload = () => prepareSpeciesArt(art);
     art.img.src = item.image;
+    art.ready = art.img.decode().then(() => prepareSpeciesArt(art)).catch(() => {});
   });
 
   function rgba(hex, a) {
@@ -1492,12 +1498,10 @@
   function koiTailPath(g) {
     if (g.beginPath) g.beginPath();
     g.moveTo(-28, -2.8);
-    g.bezierCurveTo(-36, -4, -46, -10, -58, -19);
-    g.bezierCurveTo(-63, -22.5, -70, -21.5, -68, -16);
-    g.bezierCurveTo(-65, -10, -59, -5, -53, 0);
-    g.bezierCurveTo(-59, 5, -65, 10, -68, 16);
-    g.bezierCurveTo(-70, 21.5, -63, 22.5, -58, 19);
-    g.bezierCurveTo(-46, 10, -36, 4, -28, 2.8);
+    g.bezierCurveTo(-40, -2.1, -49, -4.2, -59, -4.2);
+    g.bezierCurveTo(-64, -4.2, -68, -2.9, -69.5, -0.6);
+    g.bezierCurveTo(-70, 0.2, -69.2, 1.1, -67.5, 1.7);
+    g.bezierCurveTo(-57, 5.1, -43, 1.9, -28, 2.8);
     g.closePath();
   }
 
@@ -1538,28 +1542,32 @@
     tg.addColorStop(0, rgba(warm ? f.body : f.fin, 0.92));
     tg.addColorStop(0.18, warm ? rgba(f.body, 0.7) : rgba(f.color, f.pattern === "white" ? 0.05 : 0.22));
     tg.addColorStop(0.5, rgba(f.fin, 0.5));
-    tg.addColorStop(1, rgba(f.fin, 0.16));
+    tg.addColorStop(1, rgba(f.fin, 0.26));
     g.fillStyle = tg;
-    g.filter = "blur(0.8px)";
+    g.filter = "blur(0.45px)";
     koiTailPath(g);
     g.fill();
     g.filter = "none";
+    g.save();
+    koiTailPath(g);
+    g.clip();
     if (paint) {
       g.save();
-      koiTailPath(g);
-      g.clip();
+      // Existing paint used a flat fork. Fold its colors towards the dorsal centerline.
+      if (f.v === 2) g.scale(1, 0.18);
       g.globalAlpha = 0.6;
       g.drawImage(paint, KOI.x0, -KOI.hh, BW, KOI.hh * 2);
       g.restore();
     }
     g.strokeStyle = "rgba(255,255,255,0.38)";
     g.lineWidth = 0.3;
-    for (let k = -6; k <= 6; k++) {
+    for (let k = -2; k <= 2; k++) {
       g.beginPath();
-      g.moveTo(-29, k * 0.4);
-      g.quadraticCurveTo(-42, k * 1.9, -54 - Math.abs(k) * 2, k * 3.1);
+      g.moveTo(-29, k * 0.35);
+      g.quadraticCurveTo(-48, k, -67 + Math.abs(k) * 2, k * 1.15 - 0.5);
       g.stroke();
     }
+    g.restore();
     g.strokeStyle = "rgba(255,255,255,0.35)";
     g.lineWidth = 0.35;
     koiTailPath(g);
@@ -1726,6 +1734,26 @@
     return { pattern: "custom", body: "#fbf8f2", color: "#fbf8f2", fin: "#fffaf4", spots: [], ink: [] };
   }
 
+  function buildCustomSprite(fish, paint, noShadow) {
+    if (fish.species === "koi") {
+      buildKoiSprite(fish, paint, noShadow);
+      return true;
+    }
+    const base = speciesArt[fish.species]?.variants?.[0]?.sprite;
+    if (!base) return false;
+    const c = makeCanvas(base.width, base.height);
+    const g = c.getContext("2d");
+    g.drawImage(base, 0, 0);
+    // Keep the species silhouette and leave the original fin rays visible under the color.
+    g.globalCompositeOperation = "source-atop";
+    g.globalAlpha = 0.8;
+    g.drawImage(paint, 0, 0, c.width, c.height);
+    fish.sprite = c;
+    fish.shadow = noShadow ? null : makeShadow(c);
+    fish.thumb = null;
+    return true;
+  }
+
   function drawPectorals(g, f, flap) {
     [-1, 1].forEach((side) => {
       g.save();
@@ -1754,9 +1782,9 @@
     });
   }
 
-  function drawKoiPreview(g, view, paintLayer) {
-    const look = customLook();
-    buildKoiSprite(look, paintFromView(paintLayer), true);
+  function drawCustomFishPreview(g, view, paintLayer, species) {
+    const look = { ...customLook(), species };
+    if (!buildCustomSprite(look, paintFromView(paintLayer), true)) return false;
     const fr = editorFrame(view.width, view.height);
     g.save();
     g.translate(fr.ox, fr.oy);
@@ -1768,9 +1796,10 @@
     g.filter = "blur(" + fr.s * 2 + "px)";
     g.drawImage(look.sprite, KOI.x0, -KOI.hh, KOI.x1 - KOI.x0, KOI.hh * 2);
     g.restore();
-    drawPectorals(g, look, 0);
+    if (species === "koi") drawPectorals(g, look, 0);
     g.drawImage(look.sprite, KOI.x0, -KOI.hh, KOI.x1 - KOI.x0, KOI.hh * 2);
     g.restore();
+    return true;
   }
 
   function makeShadow(src, blur) {
@@ -1788,7 +1817,10 @@
   }
 
   function fishMotion(f) {
-    if (!f.motion) f.motion = PondFishMotion.create(f.baseSpeed || 55, f.phase);
+    if (!f.motion) {
+      f.motion = PondFishMotion.create(f.baseSpeed || 55, f.phase);
+      PondFishMotion.recordHeading(f.motion, f.a, 0);
+    }
     return f.motion;
   }
 
@@ -1798,14 +1830,12 @@
 
   const fishCountsKey = "bitan.fish-counts.v1";
 
-  function readFishCounts() {
+  function readFishSettings() {
+    let saved;
     try {
-      const raw = localStorage.getItem(fishCountsKey);
-      if (raw) {
-        return PondFish.restore(JSON.parse(raw));
-      }
+      saved = JSON.parse(localStorage.getItem(fishCountsKey));
     } catch (err) { /* Use defaults if storage is unavailable or corrupt. */ }
-    return PondFish.defaults();
+    return { counts: PondFish.restore(saved), size: PondFish.restoreSize(saved?.size) };
   }
 
   function reservedCustomFishNumbers() {
@@ -1823,23 +1853,35 @@
     fishes.push(fish);
   }
 
-  function setFishCounts(input) {
+  function setFishCounts(input, size = configuredFishSize) {
     const result = PondFish.validate(input);
     if (!result.ok) return result;
-    try { localStorage.setItem(fishCountsKey, JSON.stringify(result.counts)); }
+    size = PondFish.restoreSize(size);
+    try { localStorage.setItem(fishCountsKey, JSON.stringify({ ...result.counts, size })); }
     catch (err) { return { ok: false, error: "无法保存设置，请检查本地存储权限" }; }
-    const plan = PondFish.plan(fishes, result.counts);
+    applyFishSettings({ counts: result.counts, size });
+    return result;
+  }
+
+  function applyFishSettings({ counts, size }) {
+    const plan = PondFish.plan(fishes, counts);
     plan.remove.forEach((fish) => {
       const index = fishes.indexOf(fish);
       if (index >= 0) fishes.splice(index, 1);
       if (hoverFish === fish) { hoverFish = null; paintTip(); }
     });
+    if (size !== configuredFishSize) {
+      const factor = size / 100;
+      for (const fish of fishes) {
+        if (!fish.custom) fish.scale = fish.baseScale * factor;
+      }
+      configuredFishSize = size;
+    }
     PondFish.species.forEach((item) => {
       for (let i = 0; i < plan.add[item.id]; i++) addOrdinaryFish(item.id, Math.random);
     });
-    configuredFishCounts = result.counts;
+    configuredFishCounts = counts;
     if (onRoster) onRoster();
-    return result;
   }
 
   function fishThumbnail(id) {
@@ -1860,7 +1902,9 @@
     dragonflies.length = 0;
     nextNum = 1;
     reservedCustomNums = reservedCustomFishNumbers();
-    configuredFishCounts = readFishCounts();
+    const fishSettings = readFishSettings();
+    configuredFishCounts = fishSettings.counts;
+    configuredFishSize = fishSettings.size;
     PondFish.species.forEach((item) => {
       for (let i = 0; i < configuredFishCounts[item.id]; i++) addOrdinaryFish(item.id, rand);
     });
@@ -1924,6 +1968,15 @@
     return String(name || "").replace(/[<>]/g, "").trim().slice(0, 14);
   }
 
+  function customPaintVersion(def) {
+    return def.v === 3 || def.v === 2 ? def.v : 1;
+  }
+
+  function customSpecies(def) {
+    const id = def.species;
+    return def.v === 3 && PondFish.species.some((item) => item.id === id) ? id : "koi";
+  }
+
   function addCustom(def, save) {
     const name = cleanName(def.name) || NAMES[Math.floor(Math.random() * NAMES.length)];
     let num = Number(def.num) || 0;
@@ -1937,8 +1990,9 @@
       num,
       name,
       custom: true,
+      species: customSpecies(def),
       src: def.src,
-      v: 2,
+      v: customPaintVersion(def),
       scale: clamp(Number(def.scale) || 1, 0.4, 2.2),
       x: born.x,
       y: born.y,
@@ -1952,21 +2006,25 @@
       flash: 0,
       boost: 0,
     });
-    img.onload = function () {
-      if (def.v === 2) {
-        buildKoiSprite(fish, img);
-        if (onRoster) onRoster();
-        return;
+    img.onload = async function () {
+      const art = speciesArt[fish.species];
+      if (art && !art.variants) await art.ready;
+      if (!fishes.includes(fish)) return;
+      const paint = fish.v === 1 ? legacyPaint(img) : img;
+      if (fish.v === 1) {
+        fish.src = paint.toDataURL("image/png");
+        fish.v = 2;
+        persistCustoms();
       }
-      const paint = legacyPaint(img);
-      buildKoiSprite(fish, paint);
-      fish.src = paint.toDataURL("image/png");
-      persistCustoms();
+      if (!buildCustomSprite(fish, paint)) return;
       if (onRoster) onRoster();
     };
-    img.src = def.src;
     fishes.push(fish);
-    if (save) persistCustoms();
+    if (save && !persistCustoms()) {
+      fishes.pop();
+      return null;
+    }
+    img.src = def.src;
     if (onRoster) onRoster();
     return fish;
   }
@@ -1975,11 +2033,17 @@
     const data = fishes.filter((f) => f.custom).map((f) => ({
       num: f.num,
       name: f.name,
+      species: f.species,
       scale: f.scale,
       src: f.src,
-      v: 2,
+      v: f.v,
     }));
-    try { localStorage.setItem("bitan.customs", JSON.stringify(data)); } catch (err) { /* 画得太大时可能写不下 */ }
+    try {
+      localStorage.setItem("bitan.customs", JSON.stringify(data));
+      return true;
+    } catch (err) {
+      return false;
+    }
   }
 
   function loadCustoms() {
@@ -2000,7 +2064,8 @@
       const fish = fishes[i];
       if (!fish.custom) continue;
       const item = byNumber.get(fish.num);
-      if (!item || fish.src !== item.src || fish.name !== cleanName(item.name) || fish.scale !== clamp(Number(item.scale) || 1, 0.4, 2.2)) {
+      if (!item || fish.src !== item.src || fish.v !== customPaintVersion(item) || fish.species !== customSpecies(item) ||
+          fish.name !== cleanName(item.name) || fish.scale !== clamp(Number(item.scale) || 1, 0.4, 2.2)) {
         if (hoverFish === fish) hoverFish = null;
         fishes.splice(i, 1);
       }
@@ -2020,10 +2085,14 @@
 
   function removeCustom(num) {
     const idx = fishes.findIndex((f) => f.custom && f.num === num);
-    if (idx < 0) return;
-    fishes.splice(idx, 1);
-    persistCustoms();
+    if (idx < 0) return false;
+    const [fish] = fishes.splice(idx, 1);
+    if (!persistCustoms()) {
+      fishes.splice(idx, 0, fish);
+      return false;
+    }
     if (onRoster) onRoster();
+    return true;
   }
 
   function weatherMul() {
@@ -2108,23 +2177,44 @@
       fleeing = true;
     }
 
+    let food = null;
+    let brake = f.flash;
+    const nose = (speciesArt[f.species]?.noseX ?? 47) * f.scale * VIEW;
     if (!fleeing) {
-      let best = null;
       let bestD = 560;
       for (let i = 0; i < pellets.length; i++) {
         const p = pellets[i];
         if (p.dead) continue;
         const d = Math.hypot(p.x - f.x, p.y - f.y);
-        if (d < bestD) { bestD = d; best = p; }
+        if (d < bestD) { bestD = d; food = p; }
       }
-      if (best) {
+      if (food) {
         const dist = Math.max(bestD, 0.001);
-        tx += ((best.x - f.x) / dist) * 2.5;
-        ty += ((best.y - f.y) / dist) * 2.5;
-        if (bestD < 18 + f.scale * 10) eat(f, best);
+        // When food lands under the belly, swim clear before turning back.
+        // Chasing it with the body centre would keep the mouth circling it.
+        if (bestD < nose * 0.92) f.passedPellet = food;
+        if (f.passedPellet !== food || bestD > nose + f.baseSpeed * 0.72) {
+          f.passedPellet = null;
+          const near = clamp(1 - (bestD - nose) / Math.max(24, f.baseSpeed * 0.8), 0, 1);
+          brake = Math.max(brake, near);
+          tx = tx * (1 - near) + ((food.x - f.x) / dist) * 2.5;
+          ty = ty * (1 - near) + ((food.y - f.y) / dist) * 2.5;
+        }
+      } else if (!showSlot) {
+        // Brush past the rim of an approaching leaf. Fish already in its
+        // shade are free to swim out, and feeding can lead them underneath.
+        const lookAhead = nose + movement.speed * 0.48;
+        const x = f.x + Math.cos(f.a) * lookAhead, y = f.y + Math.sin(f.a) * lookAhead;
+        const leaf = leafPieces[leafAt(x, y)];
+        if (leaf && coverAt(x, y) && !coverAt(f.x, f.y)) {
+          const side = (leaf.cx + leaf.dx - f.x) * Math.sin(f.a) - (leaf.cy + leaf.dy - f.y) * Math.cos(f.a);
+          const bias = side >= 0 ? 1.25 : -1.25;
+          tx -= Math.sin(f.a) * bias; ty += Math.cos(f.a) * bias;
+        }
       }
     }
 
+    if (!food) f.passedPellet = null;
     const c = waterCenter();
     if (!inWater(f.x, f.y)) {
       tx += (c.x - f.x) * 0.02;
@@ -2149,9 +2239,12 @@
     let diff = desired - f.a;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    f.a += PondFishMotion.turn(movement, diff, dt);
+    const startled = f.boost > 0 && musicStrength < 0.5;
+    f.a += PondFishMotion.turn(movement, diff, dt, f.species, startled, musicStrength);
     const previousSpeed = movement.speed;
-    PondFishMotion.advance(movement, f.baseSpeed, weatherMul(), f.boost > 0, dt, f.species);
+    const showEffort = guidance ? musicStrength * clamp(guidance.speed / f.baseSpeed * 0.65, 0, 1) : 0;
+    PondFishMotion.advance(movement, f.baseSpeed, weatherMul(), startled, dt, f.species, Math.random,
+      fleeing ? 0 : brake * (1 - musicStrength), showEffort);
     if (guidance) {
       // Slow into sharp turns rather than overshooting the moving outline.
       const turnFactor = Math.max(0.4, 1 - Math.abs(diff) / Math.PI * 0.6);
@@ -2160,11 +2253,15 @@
       movement.speed += (showSpeed - movement.speed) * musicStrength;
       movement.ratio = clamp(movement.speed / Math.max(1, f.baseSpeed), 0.1, 2.2);
     }
-    // A subtle thrust-and-glide pulse follows each tail beat.
-    const step = movement.speed * (0.96 + 0.04 * Math.cos(movement.phase * 2)) * dt;
+    const step = movement.speed * dt;
     const nx = f.x + Math.cos(f.a) * step + windPush() * dt * 0.35 * (1 - musicStrength);
     const ny = f.y + Math.sin(f.a) * step;
     moveInWater(f, nx, ny, dt);
+    PondFishMotion.recordHeading(movement, f.a, dt);
+    if (food) {
+      const mouthX = f.x + Math.cos(f.a) * nose, mouthY = f.y + Math.sin(f.a) * nose;
+      if (Math.hypot(food.x - mouthX, food.y - mouthY) < Math.max(5, 6 * f.scale * VIEW)) eat(f, food);
+    }
     if (inWater(f.x, f.y)) {
       f.wake = (f.wake || 0) + step;
       if (f.wake > 18) {
@@ -2650,8 +2747,9 @@
     ctx.scale(f.scale * VIEW, f.scale * VIEW);
     if (!f.sprite) return;
     const movement = fishMotion(f);
-    if (!f.species || f.species === "koi") drawPectorals(ctx, f, Math.sin(movement.finPhase) * 0.26);
-    warpDraw(f.sprite, f);
+    if (!f.species || f.species === "koi") drawPectorals(ctx, f, Math.sin(movement.finPhase) * (0.21 + 0.11 * Math.min(1, Math.abs(movement.turnRate))));
+    if (meshReady && f.meshSlot >= 0) PondFishMesh.draw(ctx, f.meshSlot);
+    else warpDraw(f.sprite, f);
     if (f.flash > 0) {
       ctx.strokeStyle = "rgba(255,255,255," + f.flash.toFixed(3) + ")";
       ctx.lineWidth = 2;
@@ -2674,7 +2772,8 @@
     ctx.scale(f.scale * VIEW, f.scale * VIEW);
     if (f.shadow || f.image) {
       ctx.globalAlpha = f.shadow ? 0.34 : 0.22;
-      if (f.shadow) ctx.drawImage(f.shadow, KOI.x0, -KOI.hh, KOI.x1 - KOI.x0, KOI.hh * 2);
+      if (f.shadow && Math.abs(fishMotion(f).turnRate) > 0.7) PondFishMotion.draw(ctx, f.shadow, f.motion, f.species, KOI, 6);
+      else if (f.shadow) ctx.drawImage(f.shadow, KOI.x0, -KOI.hh, KOI.x1 - KOI.x0, KOI.hh * 2);
       else {
         ctx.fillStyle = "rgb(14,66,60)";
         ctx.beginPath();
@@ -4218,6 +4317,7 @@
     });
   }
 
+  let meshReady = false;
   function drawScene(t, dt) {
     ctx.clearRect(0, 0, W, H);
     const moving = leafS > 0.01 && pondBase && leafPieces.length;
@@ -4250,6 +4350,7 @@
     fishes.forEach((f) => { if (inWater(f.x, f.y) && !coverAt(f.x, f.y)) drawFloorShadow(f); });
     turtles.forEach((tur) => { if (inWater(tur.x, tur.y)) drawTurtle(tur, t); });
     const ordered = fishes.filter((f) => inWater(f.x, f.y)).sort((a, b) => a.y - b.y);
+    meshReady = PondFishMesh.prepare(ordered, VIEW * dpr, governor.profile.fishStrips, KOI);
     ordered.forEach((f) => drawKoi(f, t));
     frogs.forEach((fr) => drawFrog(fr, t, true));
     pellets.forEach(drawPellet);
@@ -4400,12 +4501,13 @@
   function pickFish(x, y) {
     if (coverAt(x, y)) return null;
     let best = null;
-    let bestD = 34;
+    let bestD = Infinity;
+    const ordinaryHitLimit = 34 * configuredFishSize / 100;
     for (let i = 0; i < fishes.length; i++) {
       const f = fishes[i];
       if (coverAt(f.x, f.y)) continue;
       const d = Math.hypot(f.x - x, f.y - y);
-      const hit = 22 + f.scale * 16;
+      const hit = Math.min(f.custom ? 34 : ordinaryHitLimit, 22 + f.scale * 16);
       if (d < hit && d < bestD) { bestD = d; best = f; }
     }
     return best;
@@ -4440,7 +4542,7 @@
   function getCustoms() {
     return fishes.filter((f) => f.custom).map((f) => {
       if (f.sprite && !f.thumb) f.thumb = f.sprite.toDataURL("image/png");
-      return { num: f.num, name: f.name, src: f.thumb || f.src };
+      return { num: f.num, name: f.name, species: f.species, src: f.thumb || f.src };
     });
   }
 
@@ -4573,13 +4675,16 @@
     addCustom(def) { return addCustom(def, true); },
     syncCustoms,
     getFishCounts() { return Object.assign({}, configuredFishCounts); },
+    getFishSize() { return configuredFishSize; },
     setFishCounts,
+    syncFishSettings() { applyFishSettings(readFishSettings()); },
     fishThumbnail,
     removeCustom,
     getRanking,
     getCustoms,
     koiClipPath,
-    drawKoiPreview,
+    drawCustomFishPreview,
+    whenCustomFishArtReady(species) { return speciesArt[species]?.ready || Promise.resolve(); },
     exportPaint(view) { return paintFromView(view).toDataURL("image/png"); },
     set onEat(fn) { onEat = fn; },
     set onRoster(fn) { onRoster = fn; },

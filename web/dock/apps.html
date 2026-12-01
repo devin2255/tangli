@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN" class="apps-page">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'">
+  <title>塘里 应用</title>
+  <link rel="stylesheet" href="dock.css">
+</head>
+<body>
+  <main id="apps-panel" class="apps-panel" aria-label="应用与桌面快捷方式">
+    <div class="apps-tabs" role="tablist" aria-label="应用来源">
+      <button id="apps-common" type="button" role="tab" aria-controls="apps-content" aria-selected="true">常用</button>
+      <button id="apps-desktop" type="button" role="tab" aria-controls="apps-content" aria-selected="false" tabindex="-1">桌面</button>
+    </div>
+    <section id="apps-content" role="tabpanel" aria-labelledby="apps-common">
+      <p id="apps-status" role="status">正在读取常用应用…</p>
+      <ul id="apps-items" class="apps-items"></ul>
+    </section>
+  </main>
+  <script src="apps.js"></script>
+</body>
+</html>

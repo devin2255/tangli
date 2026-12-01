@@ -20,7 +20,8 @@
   }
 
   function action(promise) {
-    return Promise.resolve(promise).catch((error) => status(error.message));
+    return Promise.resolve(promise).catch((error) =>
+      status(String(error.message).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "")));
   }
 
   function reportShape() {
@@ -29,20 +30,38 @@
       scheduled = 0;
       if (!state) return;
       const viewport = items.getBoundingClientRect();
+      const magnifiedShape = state.material === "transparent" && state.magnify;
+      const hoverScale = magnifiedShape ? Number(getComputedStyle(bar).getPropertyValue("--hover-scale")) : 1;
       const rects = [...bar.querySelectorAll(".tile")].map((button) => {
         const r = button.getBoundingClientRect();
         const clipped = items.contains(button);
-        const left = clipped ? Math.max(r.left, viewport.left) : r.left;
-        const top = clipped ? Math.max(r.top, viewport.top) : r.top;
-        const right = clipped ? Math.min(r.right, viewport.right) : r.right;
-        const bottom = clipped ? Math.min(r.bottom, viewport.bottom) : r.bottom;
+        let left = r.left, top = r.top, right = r.right, bottom = r.bottom;
+        if (magnifiedShape && clipped && button.matches(":hover, :focus-visible")) {
+          const icon = button.querySelector("img:not([hidden]), .app-letter:not([hidden])");
+          if (icon) {
+            const extraX = Math.max(0, (icon.offsetWidth * hoverScale - r.width) / 2);
+            const extraY = Math.max(0, (icon.offsetHeight * hoverScale - r.height) / 2);
+            left -= extraX;
+            right += extraX;
+            top -= extraY;
+            bottom += extraY;
+          }
+        }
+        if (clipped) {
+          left = Math.max(left, viewport.left);
+          top = Math.max(top, viewport.top);
+          right = Math.min(right, viewport.right);
+          bottom = Math.min(bottom, viewport.bottom);
+        }
         return { x: left, y: top, width: right - left, height: bottom - top };
       });
       if (statusText && !message.hidden) {
         const r = message.getBoundingClientRect();
         rects.push({ x: r.x, y: r.y, width: r.width, height: r.height });
       }
-      api.shape(rects.filter((rect) => rect.width > 0 && rect.height > 0)).catch(() => {});
+      const popup = bar.querySelector("button[aria-expanded='true']");
+      api.shape(rects.filter((rect) => rect.width > 0 && rect.height > 0),
+        popup && { kind: popup.id, rect: popup.getBoundingClientRect().toJSON() }).catch(() => {});
     });
   }
 
@@ -128,6 +147,10 @@
     }
     items.scrollLeft = scrollLeft;
     items.scrollTop = scrollTop;
+    if (bar.hidden) {
+      bar.hidden = false;
+      action(api.readyBar());
+    }
     reportShape();
   }
 
@@ -146,11 +169,21 @@
     items.scrollLeft += event.deltaY || event.deltaX;
   }, { passive: false });
   items.addEventListener("scroll", reportShape);
+  for (const type of ["pointerover", "pointerout", "focusin", "focusout"]) {
+    items.addEventListener(type, () => {
+      if (state?.material === "transparent" && state.magnify) reportShape();
+    });
+  }
   bar.addEventListener("contextmenu", (event) => {
     if (!event.target.closest(".item")) { event.preventDefault(); action(api.command("system")); }
   });
   document.getElementById("start").onclick = () => action(api.command("start"));
   document.getElementById("search").onclick = () => action(api.command("search"));
+  for (const [id, toggle, onOpen] of [["apps", api.toggleApps, api.onAppsOpen], ["tray", api.toggleTray, api.onTrayOpen]]) {
+    const button = document.getElementById(id);
+    button.onclick = () => action(toggle(button.getBoundingClientRect().toJSON()));
+    onOpen((open) => { button.setAttribute("aria-expanded", String(open)); reportShape(); });
+  }
   document.getElementById("system").onclick = () => action(api.command("system"));
   const add = document.getElementById("add");
   add.onclick = () => action(api.choose("file"));
@@ -158,4 +191,5 @@
   window.addEventListener("resize", reportShape);
   api.onError(status);
   api.onBar(render);
+  action(api.connectBar());
 })();

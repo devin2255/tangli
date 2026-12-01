@@ -1,6 +1,6 @@
 # 鱼群素材
 
-以下透明 PNG 使用内置 imagegen 生成，项目使用 `web/` 下的副本。
+以下透明 PNG 使用内置 ImageGen 生成或局部重绘，项目使用 `web/` 下的副本。
 
 ## `web/fish-goldfish.png`
 
@@ -8,11 +8,11 @@
 
 ## `web/fish-crucian.png`
 
-> Use case: photorealistic-natural. Asset: overhead game sprite on transparent background. A single freshwater crucian carp swimming horizontally, photographed from directly overhead looking down at its BACK (not the side). Its head is on the right and forked tail on the left. The near-symmetrical silhouette has paired pectoral fins extending above and below its body and TWO eyes visible on opposite sides of its head. Grey-silver olive back with subtle scales, compact oval body. Realistic, softly lit. Isolated on truly transparent background, nothing behind it. No profile view, no water, no surface, no extra fish, no text.
+> Precisely edit the original dorsal-view crucian carp sprite. Replace the wide fork with a narrow continuous projection of a near-vertical tail fin, a single rounded taper and smoky gray fin texture. Keep the silver-olive body, eyes and fins. Preserve true alpha.
 
 ## `web/fish-grasscarp.png`
 
-> Use case: photorealistic-natural. Asset: overhead game sprite on transparent background. A single live grass carp swimming flat, camera vertically above it looking down at its BACK. Head faces right, tail faces left, exact horizontal orientation. Seen from the top with bilateral symmetry, TWO eyes on opposite sides of the snout, paired fins on both sides, long slim dark olive-silver back with natural scales, forked tail. Realistic soft daylight. Entire fish isolated on truly transparent background. No side profile, no white backdrop, no water, no extra fish, no text.
+> Change only the original grass carp tail. In the vertical dorsal view, the upper and lower lobes of its single tail fin overlap in projection. Render one thin tapered fin along the tail-root centerline without a notch or branching. Keep its length, olive-gray membrane, original body and true alpha.
 
 ## `web/fish-ranchu.png`
 
@@ -20,8 +20,8 @@
 
 ## `web/fish-guppy.png`
 
-> Use case: photorealistic-natural. Asset: isolated overhead sprite for a koi pond game. One beautiful male guppy (孔雀鱼), viewed from directly above looking down at its back, with a small slim pearlescent turquoise blue body and a large rounded fan tail with vivid blue, teal and orange mosaic spots. The fish is horizontal, head exactly to the RIGHT, tail to the LEFT; both eyes and paired fins visible from above. Soft natural daylight, realistic delicate fin texture. Entire fish fully visible with clear margin on truly transparent background. No side view, no water, no additional fish, no writing or cast shadow.
+> Bring the projecting dorsal fin toward the centerline. Refine the original blue-orange guppy tail into a foreshortened fan seen vertically from above. Keep its length and mosaic pattern, with subtle fin rays and a gently widened rounded edge about 65 to 85 percent of the muscular body width. Keep the root-to-tip axis roughly straight for animation. Preserve true alpha.
 
 ## `web/fish-betta.png`
 
-> Use case: photorealistic-natural. Asset: isolated overhead sprite for a koi pond game. One ornamental Siamese fighting fish (斗鱼), photographed directly overhead looking down onto its back, streamlined iridescent royal-blue and turquoise body with flowing deep red and blue translucent tail and fins. Horizontal posture, head to RIGHT, tail to LEFT, both eyes visible symmetrically from above and paired pectoral fins. Detailed realistic soft daylight, distinct elegant silhouette, the entire fish and fins visible. Truly transparent background, no water, no side profile, no additional fish, no text or detached shadow.
+> Precisely edit the original long-finned betta in a vertical overhead view. Redraw the caudal fin as a long, low-profile membrane with a rounded rear edge and folded red-blue fin rays. Pull the dorsal fin toward the body and keep the anal fin mostly underneath, with a few visible trailing ends. Keep the head, scales and paired pectoral fins. Preserve true alpha.

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>塘里</title>
-  <link rel="stylesheet" href="style.css?v=friend-outfit1" />
+  <link rel="stylesheet" href="style.css?v=pond-layout2" />
 </head>
 <body>
   <canvas id="pond"></canvas>
@@ -19,39 +19,41 @@
     <div class="j-top">
       <div class="j-kicker">池畔小记</div>
       <div class="j-controls">
-      <button id="btn-demo" class="icon-btn" type="button" title="天气与季节演示" aria-label="天气与季节演示">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5 5l1.6 1.6M17.4 17.4L19 19M19 5l-1.6 1.6M6.6 17.4L5 19" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-      </button>
-      <button id="journal-hide" class="j-link" type="button" title="隐藏池畔小记，右键水面可找回">隐藏</button>
-      <button id="journal-toggle" class="j-toggle" type="button" aria-expanded="false" aria-controls="journal-detail" aria-label="展开池畔小记"><span aria-hidden="true"></span></button>
+        <button id="btn-demo" class="icon-btn" type="button" title="天气与季节演示" aria-label="天气与季节演示">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5 5l1.6 1.6M17.4 17.4L19 19M19 5l-1.6 1.6M6.6 17.4L5 19" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+        <button id="journal-hide" class="j-link" type="button" title="隐藏池畔小记，右键水面可找回">隐藏</button>
+        <button id="journal-toggle" class="j-toggle" type="button" aria-expanded="false" aria-controls="journal-detail journal-actions" aria-label="展开池畔小记"><span aria-hidden="true"></span></button>
       </div>
     </div>
-    <div class="j-time-row">
-      <div class="j-time" id="clock">--:--</div>
-      <div class="j-tz" id="tz-label">北京时间</div>
+    <div class="j-content">
+      <div class="j-time-row">
+        <div class="j-time" id="clock">--:--</div>
+        <div class="j-tz" id="tz-label">北京时间</div>
+      </div>
+      <div class="j-date" id="date-label"></div>
+      <div class="j-place" id="place-label">正在看向水面</div>
+      <div class="j-now" id="now-label">天气加载中</div>
+      <div id="timer-status" class="j-timer-status">计时未开始</div>
+      <div id="journal-detail" hidden>
+        <div class="j-days" id="days" aria-label="三日天气"><div class="day"><b>今天</b><span>暂无预报</span></div><div class="day"><b>明天</b><span>暂无预报</span></div><div class="day"><b>后天</b><span>暂无预报</span></div></div>
+        <div class="j-updated" id="updated">每半小时刷新</div>
+        <div class="j-foot">
+          <span>天气数据 · Open-Meteo</span>
+          <button id="btn-city" type="button">设置</button>
+        </div>
+        <section class="j-agenda" aria-label="今日事项">
+          <div class="j-section-title"><strong>今日事项</strong><button class="j-link" id="task-add" type="button">＋ 添加</button></div>
+          <form id="task-form" hidden><input id="task-input" maxlength="120" aria-label="事项内容" placeholder="写下今天要做的事" required autocomplete="off"><button type="submit">保存</button></form>
+          <ul id="task-list"></ul><p id="task-empty">今天还没有事项</p>
+        </section>
+        <div class="j-timer-actions"><span>专注计时</span><button type="button" id="timer-toggle">开始 25 分钟</button><button type="button" id="timer-reset" hidden>重置</button></div>
+      </div>
     </div>
-    <div class="j-date" id="date-label"></div>
-    <div class="j-place" id="place-label">正在看向水面</div>
-    <div class="j-now" id="now-label">天气加载中</div>
-    <div id="timer-status" class="j-timer-status">计时未开始</div>
-    <div id="journal-detail" hidden>
-    <div class="j-days" id="days" aria-label="三日天气"><div class="day"><b>今天</b><span>暂无预报</span></div><div class="day"><b>明天</b><span>暂无预报</span></div><div class="day"><b>后天</b><span>暂无预报</span></div></div>
-    <div class="j-updated" id="updated">每半小时刷新</div>
-    <div class="j-foot">
-      <span>天气数据 · Open-Meteo</span>
-      <button id="btn-city" type="button">设置</button>
-    </div>
-    <section class="j-agenda" aria-label="今日事项">
-      <div class="j-section-title"><strong>今日事项</strong><button class="j-link" id="task-add" type="button">＋ 添加</button></div>
-      <form id="task-form" hidden><input id="task-input" maxlength="120" aria-label="事项内容" placeholder="写下今天要做的事" required autocomplete="off"><button type="submit">保存</button></form>
-      <ul id="task-list"></ul><p id="task-empty">今天还没有事项</p>
-    </section>
-    <div class="j-timer-actions"><span>专注计时</span><button type="button" id="timer-toggle">开始 25 分钟</button><button type="button" id="timer-reset" hidden>重置</button></div>
-    <div class="j-actions">
+    <div class="j-actions" id="journal-actions">
       <button id="btn-rank" type="button">排行榜</button>
-      <button id="btn-koi" type="button">我的锦鲤</button>
+      <button id="btn-koi" type="button">自绘鱼</button>
       <button id="btn-fish" type="button">池塘设置</button>
-    </div>
     </div>
     <div id="demo-menu" class="demo hidden" role="menu"></div>
   </aside>
@@ -93,30 +95,48 @@
       <button class="x" type="button" data-close="overlay-fish" aria-label="关闭">×</button>
       <div class="eyebrow">POND LIFE</div>
       <h2 id="fish-title">池塘设置</h2>
-      <div class="friend-settings">
-        <label class="pond-character-setting"><input id="boss-visible" type="checkbox" /> <span><strong>第一位好兄弟</strong><small>音乐响起时下水表演</small></span></label>
-        <label class="pond-character-setting"><input id="friend-visible" type="checkbox" /> <span><strong>第二位好兄弟</strong><small>与第一位一起表演</small></span></label>
+      <div class="fish-settings-body">
+        <section aria-labelledby="fish-count-heading">
+          <div class="fish-size-setting">
+            <label for="fish-size"><strong>默认鱼群大小</strong></label>
+            <div class="fish-size-control">
+              <button id="fish-size-down" type="button" aria-label="缩小默认鱼群">−</button>
+              <input id="fish-size" type="range" />
+              <button id="fish-size-up" type="button" aria-label="放大默认鱼群">+</button>
+              <output id="fish-size-value" for="fish-size">100%</output>
+            </div>
+          </div>
+          <p class="sub">大小和数量应用于普通鱼，保存后立即生效，下次打开也会记住。</p>
+          <h3 id="fish-count-heading">鱼群数量</h3>
+          <div id="fish-counts" class="fish-counts"></div>
+        </section>
+        <div class="fish-options">
+          <div class="friend-settings">
+            <label class="pond-character-setting"><input id="boss-visible" type="checkbox" /> <span><strong>第一位好兄弟</strong><small>音乐响起时下水表演</small></span></label>
+            <label class="pond-character-setting"><input id="friend-visible" type="checkbox" /> <span><strong>第二位好兄弟</strong><small>与第一位一起表演</small></span></label>
+          </div>
+          <div class="outfit-settings">
+            <fieldset class="outfit-setting"><legend>第一位好兄弟的服装</legend><div>
+              <label><input type="radio" name="boss-outfit" value="classic" /> 背心裤衩</label>
+              <label><input type="radio" name="boss-outfit" value="floral" /> 东北大花袄＋裤衩</label>
+            </div><small id="outfit-status" role="status" aria-live="polite"></small></fieldset>
+            <fieldset class="outfit-setting"><legend>第二位好兄弟的服装</legend><div>
+              <label><input type="radio" name="friend-outfit" value="classic" /> 黑背心裤衩</label>
+              <label><input type="radio" name="friend-outfit" value="floral" /> 东北大花袄＋裤衩</label>
+            </div><small id="friend-outfit-status" role="status" aria-live="polite"></small></fieldset>
+          </div>
+          <label class="pond-character-setting"><input id="music-rhythm" type="checkbox" /> <span><strong>音乐节奏跟随</strong><small>开启后随系统音乐表演，音频仅在本地分析</small></span></label>
+          <label class="performance-setting" for="performance-mode"><span><strong>画面性能</strong><small>自动根据运行情况调整，保留所有鱼和互动</small></span>
+            <select id="performance-mode"><option value="auto">自动（推荐）</option><option value="quality">画质优先</option><option value="smooth">流畅优先</option></select>
+          </label>
+        </div>
       </div>
-      <div class="outfit-settings">
-        <fieldset class="outfit-setting"><legend>第一位好兄弟的服装</legend><div>
-          <label><input type="radio" name="boss-outfit" value="classic" /> 背心裤衩</label>
-          <label><input type="radio" name="boss-outfit" value="floral" /> 东北大花袄＋裤衩</label>
-        </div><small id="outfit-status" role="status" aria-live="polite"></small></fieldset>
-        <fieldset class="outfit-setting"><legend>第二位好兄弟的服装</legend><div>
-          <label><input type="radio" name="friend-outfit" value="classic" /> 黑背心裤衩</label>
-          <label><input type="radio" name="friend-outfit" value="floral" /> 东北大花袄＋裤衩</label>
-        </div><small id="friend-outfit-status" role="status" aria-live="polite"></small></fieldset>
-      </div>
-      <label class="pond-character-setting"><input id="music-rhythm" type="checkbox" /> <span><strong>音乐节奏跟随</strong><small>播放时在本地分析系统声音，不保存或上传音频</small></span></label>
-      <label class="performance-setting" for="performance-mode"><span><strong>画面性能</strong><small>自动根据运行情况调整，保留所有鱼和互动</small></span>
-        <select id="performance-mode"><option value="auto">自动（推荐）</option><option value="quality">画质优先</option><option value="smooth">流畅优先</option></select>
-      </label>
-      <p class="sub">设置每种普通鱼的初始数量。保存后立即调整，下次打开也会记住；自己画的锦鲤会保留。</p>
-      <div id="fish-counts" class="fish-counts"></div>
-      <p id="fish-count-status" class="fish-count-status" role="status" aria-live="polite"></p>
-      <div class="fish-count-actions">
-        <button id="fish-defaults" type="button">恢复默认</button>
-        <button id="fish-save" type="button">保存设置</button>
+      <div class="fish-settings-footer">
+        <p id="fish-count-status" class="fish-count-status" role="status" aria-live="polite"></p>
+        <div class="fish-count-actions">
+          <button id="fish-defaults" type="button">恢复默认</button>
+          <button id="fish-save" type="button">保存设置</button>
+        </div>
       </div>
     </div>
   </div>
@@ -124,15 +144,15 @@
   <div id="overlay-koi" class="overlay hidden">
     <div class="panel panel-koi" role="dialog" aria-labelledby="koi-title">
       <button class="x" type="button" data-close="overlay-koi" aria-label="关闭">×</button>
-      <div class="eyebrow">MY KOI</div>
-      <h2 id="koi-title">画一条自己的锦鲤</h2>
-      <p class="sub">在鱼身上画颜色和花纹。放入水中后，它会和鱼群一起游动、避让和吃食。</p>
+      <h2 id="koi-title">画一条自己的鱼</h2>
+      <label class="custom-fish-picker" for="custom-fish-species">品种 <select id="custom-fish-species"></select></label>
       <div class="stage">
-        <canvas id="koi-view" width="640" height="280"></canvas>
+        <canvas id="koi-view" width="640" height="280" aria-label="自绘鱼画布"></canvas>
+        <p id="custom-fish-art-status" role="status" hidden></p>
       </div>
       <div class="sliders">
         <label><span id="size-label">鱼的大小 100%</span><input id="body-scale" type="range" min="40" max="220" value="100" /></label>
-        <label>斑点大小 <input id="brush-size" type="range" min="6" max="36" value="16" /></label>
+        <label>笔刷大小 <input id="brush-size" type="range" min="6" max="36" value="16" /></label>
       </div>
       <div class="tool-row">
         <div class="swatches" id="swatches"></div>
@@ -143,35 +163,36 @@
           <button type="button" id="btn-clear">清空</button>
         </div>
       </div>
-      <label class="field-label" for="koi-name">给锦鲤起个名字</label>
+      <label class="field-label" for="koi-name">给鱼起个名字</label>
       <div class="search-row">
         <input id="koi-name" type="text" maxlength="14" placeholder="例如：小满、青团" />
         <button id="btn-random-name" type="button">随机起名</button>
       </div>
-      <p class="fine">最多 14 个字。留空时会自动取一个名字。只画在鱼身上的颜色会被带走。</p>
+      <p class="fine">名字最多 14 个字，留空时自动取名。</p>
       <div class="koi-submit">
-        <button id="btn-release" type="button">放入鱼池</button>
+        <button id="btn-release" type="button" disabled>放入鱼池</button>
       </div>
       <div class="gallery-block">
-        <div class="gallery-title">我自定义的锦鲤</div>
-        <p class="fine">删除后会同时从鱼池里游走。</p>
+        <div class="gallery-title">已放养的自绘鱼</div>
+        <p class="fine">删除后，这条鱼也会从池塘移除。</p>
         <div id="gallery" class="gallery"></div>
       </div>
     </div>
   </div>
 
   <script src="seasons.js?v=1"></script>
-  <script src="fish-species.js?v=2"></script>
-  <script src="fish-motion.js?v=performance1"></script>
+  <script src="fish-species.js?v=3"></script>
+  <script src="fish-motion.js?v=swim2"></script>
+  <script src="fish-mesh.js?v=swim2"></script>
   <script src="performance-governor.js?v=1"></script>
   <script src="boss-activity.js?v=whip3"></script>
   <script src="boss-dance.js?v=mermaid5"></script>
   <script src="boss-dance-rig.js?v=friend-prone4"></script>
   <script src="pond-performance.js?v=duet4"></script>
   <script src="boss-character.js?v=performance1"></script>
-  <script src="pond.js?v=performance1"></script>
+  <script src="pond.js?v=swim2"></script>
   <script src="china-cities.js?v=1"></script>
   <script src="journal.js"></script>
-  <script src="ui.js?v=journal2"></script>
+  <script src="ui.js?v=custom-fish1"></script>
 </body>
 </html>

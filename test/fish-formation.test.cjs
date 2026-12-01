@@ -3,6 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const Performance = require("../web/pond-performance.js");
 const Motion = require("../web/fish-motion.js");
+const { species } = require("../web/fish-species.js");
 
 test("moving fish settle into every formation after beat-paced transitions", () => {
   const count = 66, width = 1280, height = 720, dt = 1 / 30, tempoFactor = 1.25;
@@ -30,7 +31,7 @@ test("moving fish settle into every formation after beat-paced transitions", () 
       let difference = Math.atan2(target.y, target.x) - f.a;
       while (difference > Math.PI) difference -= Math.PI * 2;
       while (difference < -Math.PI) difference += Math.PI * 2;
-      f.a += Motion.turn(f.motion, difference, dt);
+      f.a += Motion.turn(f.motion, difference, dt, species[i % species.length].id, false, 1);
       const speed = Math.max(6, target.speed * Math.max(0.4, 1 - Math.abs(difference) / Math.PI * 0.6));
       f.motion.speed += (speed - f.motion.speed) * (1 - Math.exp(-1.8 * dt));
       f.x += Math.cos(f.a) * f.motion.speed * dt; f.y += Math.sin(f.a) * f.motion.speed * dt;

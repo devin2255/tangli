@@ -10,6 +10,11 @@ contextBridge.exposeInMainWorld("tangliDock", {
   drop: (files) => call("drop")(files.map((file) => webUtils.getPathForFile(file)).filter(Boolean)),
   query: call("query"), searchAction: call("search-action"), hideSearch: call("search-hide"),
   openSettings: call("search-settings"), drives: call("drives"), setIndex: call("index"), indexStatus: call("index-status"),
+  connectBar: call("bar-connect"), readyBar: call("bar-ready"),
+  toggleTray: call("tray-toggle"), traySnapshot: call("tray-snapshot"), trayAction: call("tray-action"), hideTray: call("tray-hide"),
+  toggleApps: call("apps-toggle"), appsSnapshot: call("apps-snapshot"), appsIcons: call("apps-icons"),
+  appsAction: call("apps-action"), hideApps: call("apps-hide"),
   onBar: receive("bar"), onSettings: receive("settings"), onIndex: receive("index"),
+  onTrayOpen: receive("tray-open"), onAppsOpen: receive("apps-open"),
   onError: receive("error"), onFocus: receive("focus"),
 });

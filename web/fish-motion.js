@@ -4,90 +4,131 @@
   else root.PondFishMotion = api;
 })(typeof window !== "undefined" ? window : globalThis, function () {
   "use strict";
-  const TAU = Math.PI * 2;
-  const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+  const TAU = 2 * Math.PI;
+  const clamp = (x, min, max) => Math.max(min, Math.min(max, x));
+  const approach = (x, target, rate, dt) => x + (target - x) * (1 - Math.exp(-rate * dt));
+  const smooth = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
   const profiles = {
-    koi:       { wave: 1,    beat: 1,    tail: 0.045 },
-    goldfish:  { wave: 0.82, beat: 0.95, tail: 0.11 },
-    crucian:   { wave: 0.90, beat: 1.04, tail: 0.055 },
-    grasscarp: { wave: 1.08, beat: 1.08, tail: 0.04 },
-    ranchu:    { wave: 0.74, beat: 1.04, tail: 0.10 },
-    guppy:     { wave: 0.97, beat: 1.18, tail: 0.16 },
-    betta:     { wave: 0.78, beat: 0.82, tail: 0.18 },
+    koi:       { cycle: 1.70, beat: 1.72, wave: 0.92, delay: 0.42, yaw: 1.58, fan: 0.04 },
+    ranchu:    { cycle: 1.12, beat: 2.10, wave: 0.73, delay: 0.32, yaw: 1.98, fan: 0.10 },
+    goldfish:  { cycle: 1.35, beat: 1.81, wave: 0.77, delay: 0.36, yaw: 1.85, fan: 0.13 },
+    grasscarp: { cycle: 1.88, beat: 1.63, wave: 0.96, delay: 0.45, yaw: 1.52, fan: 0.03 },
+    crucian:   { cycle: 1.41, beat: 1.88, wave: 0.83, delay: 0.35, yaw: 1.83, fan: 0.05 },
+    guppy:     { cycle: 0.95, beat: 2.35, wave: 0.85, delay: 0.29, yaw: 2.18, fan: 0.16 },
+    betta:     { cycle: 1.62, beat: 1.53, wave: 0.75, delay: 0.44, yaw: 1.78, fan: 0.18 },
   };
-
-  function random01(random) { return clamp(Number(random()) || 0, 0, 1); }
-  function profile(species) { return profiles[species] || profiles.koi; }
-  function approach(current, target, rate, dt) { return current + (target - current) * (1 - Math.exp(-rate * dt)); }
-
+  const profile = (id) => profiles[id] || profiles.koi;
+  const historyRate = 60, historySize = 32;
   function create(baseSpeed, phase, random = Math.random) {
-    const factor = 0.72 + random01(random) * 0.42;
-    return { cruiseFactor: factor, targetFactor: factor, changeIn: 8 + random01(random) * 52,
-      speed: Math.max(0, baseSpeed) * factor, ratio: factor,
-      phase: Number.isFinite(phase) ? phase : 0, finPhase: (Number.isFinite(phase) ? phase : 0) * 0.73,
-      turnRate: 0 };
+    const factor = 0.72 + random() * 0.42;
+    phase = Number.isFinite(phase) ? phase : 0;
+    return { cruiseFactor: factor, targetFactor: factor, changeIn: 8 + random() * 52,
+      speed: Math.max(0, baseSpeed) * factor, ratio: factor, phase, finPhase: phase * 0.73,
+      cyclePhase: (phase / TAU) % 1, effort: 0.65, burstTime: 0, turnRate: 0,
+      history: new Float64Array(historySize), cursor: 0, remainder: 0, heading: NaN };
   }
 
-  // Choose an individual cruising speed about once per minute. The target is
-  // approached over several seconds, while a startled fish accelerates faster.
-  function advance(motion, baseSpeed, weather, boost, dt, species, random = Math.random) {
-    if (!(dt > 0)) return motion;
-    const base = Math.max(1, baseSpeed);
-    motion.changeIn -= dt;
-    while (motion.changeIn <= 0) {
-      motion.targetFactor = 0.55 + random01(random) * 0.70;
-      motion.changeIn += 50 + random01(random) * 20;
+  function advance(m, baseSpeed, weather, boost, dt, species, random = Math.random, brake = 0, performanceEffort = 0) {
+    if (!(dt > 0)) return m;
+    const p = profile(species), base = Math.max(1, baseSpeed);
+    m.changeIn -= dt;
+    while (m.changeIn <= 0) {
+      m.targetFactor = 0.55 + random() * 0.70;
+      m.changeIn += 50 + random() * 20;
     }
-    motion.cruiseFactor = approach(motion.cruiseFactor, motion.targetFactor, 0.18, dt);
-    const desired = (base * motion.cruiseFactor + (boost ? 46 : 0)) * clamp(weather, 0, 2);
-    motion.speed = approach(motion.speed, desired, boost ? 3.2 : 1.1, dt);
-    motion.ratio = clamp(motion.speed / base, 0.1, 2.2);
-    const p = profile(species);
-    motion.phase = (motion.phase + dt * TAU * (0.48 + motion.ratio * 0.73) * p.beat) % TAU;
-    motion.finPhase = (motion.finPhase + dt * TAU * (0.52 + motion.ratio * 0.52) * p.beat) % TAU;
-    return motion;
+    m.cruiseFactor = approach(m.cruiseFactor, m.targetFactor, 0.18, dt);
+    m.cyclePhase = (m.cyclePhase + dt * (0.78 + 0.22 * m.cruiseFactor) / p.cycle) % 1;
+    const stroke = smooth(m.cyclePhase / 0.12) * (1 - smooth((m.cyclePhase - 0.39) / 0.24));
+    m.burstTime = boost ? m.burstTime + dt : 0;
+    const burst = smooth(m.burstTime / 0.14);
+    const effort = Math.max(stroke * (1 - brake * 0.92), burst, performanceEffort);
+    m.effort = approach(m.effort, effort, effort > m.effort ? 10 : 6.1, dt);
+    m.phase = (m.phase + dt * TAU * p.beat * (0.29 + 0.71 * m.effort + 0.53 * burst)) % TAU;
+    m.finPhase = (m.finPhase + dt * TAU * (p.beat * 0.5 + brake * 0.76 + Math.abs(m.turnRate) * 0.36)) % TAU;
+    const thrust = 0.60 + 0.40 * Math.sin(m.phase - 0.75) ** 2;
+    const power = (0.235 + 1.57 * m.effort * thrust + 0.92 * burst) * (1 - 0.58 * brake) + 0.14 * brake;
+    const drag = 0.93 + 1.05 * brake;
+    m.speed = approach(m.speed, base * clamp(weather, 0, 2) * m.cruiseFactor * power / drag, drag, dt);
+    m.ratio = clamp(m.speed / base, 0.1, 2.2);
+    return m;
   }
 
-  function turn(motion, difference, dt) {
-    const desired = clamp(difference * 2.1, -2.2, 2.2);
-    motion.turnRate = approach(motion.turnRate, desired, 3.8, dt);
-    return motion.turnRate * dt;
+  function turn(m, difference, dt, species, boost = false, show = 0) {
+    // At full formation strength use the slot follower's original turn
+    // response so long-bodied fish can keep up with concave outlines.
+    const yaw = profile(species).yaw;
+    const limit = boost ? yaw + 3 : yaw + (2.2 - yaw) * show;
+    const desired = clamp(difference * (boost ? 4.7 : 2.7 - 0.6 * show), -limit, limit);
+    m.turnRate = approach(m.turnRate, desired, boost ? 9.2 : 4.5 - 0.7 * show, dt);
+    return m.turnRate * dt;
   }
 
-  // The head stays steady while a delayed wave travels down the body to the
-  // tail. Turning adds a small continuous curve in the opposite direction.
-  function bend(motion, x, species) {
-    const u = clamp((35 - x) / 113, 0, 1);
-    const envelope = u * u;
-    const amplitude = (3.5 + 5.8 * clamp(motion.ratio, 0, 1.6)) * profile(species).wave;
-    return envelope * (amplitude * Math.sin(motion.phase - u * 3.5) - clamp(motion.turnRate, -2, 2) * 2.3);
+  // Store unwrapped headings at fixed time intervals even on 20/30 Hz displays.
+  function recordHeading(m, angle, dt) {
+    if (!Number.isFinite(m.heading)) { m.history.fill(angle); m.heading = angle; }
+    const delta = Math.atan2(Math.sin(angle - m.heading), Math.cos(angle - m.heading));
+    const ticks = dt * historyRate;
+    const elapsed = m.remainder + ticks, count = Math.floor(elapsed);
+    for (let i = 1; i <= count; i++) {
+      m.cursor = (m.cursor + 1) % historySize;
+      m.history[m.cursor] = m.heading + delta * (i - m.remainder) / ticks;
+    }
+    m.remainder = elapsed - count;
+    m.heading += delta;
   }
 
-  function spread(motion, x, species) {
-    const u = clamp((35 - x) / 113, 0, 1);
-    const tail = clamp((u - 0.42) / 0.58, 0, 1);
-    const fan = profile(species).tail * tail * (0.5 - 0.5 * Math.cos(motion.phase - u * 2.2));
-    const nearFin = Math.exp(-(((x - 15) / 17) ** 2)) * 0.05 * Math.sin(motion.finPhase);
-    return 1 - fan + nearFin;
+  function delayedTurn(m, seconds) {
+    if (!Number.isFinite(m.heading)) return 0;
+    const samples = seconds * historyRate - m.remainder;
+    if (samples < 0) return (m.history[m.cursor] - m.heading) * seconds * historyRate / m.remainder;
+    const whole = Math.floor(samples), fraction = samples - whole;
+    const i = (m.cursor - whole + historySize) % historySize;
+    return clamp(m.history[i] * (1 - fraction) + m.history[(i + historySize - 1) % historySize] * fraction - m.heading, -1.12, 1.12);
   }
 
-  function draw(ctx, image, motion, species, bounds, stripCount = 22) {
+  function spread(m, x, species) {
+    const tail = smooth((25 - x) / 103);
+    return 1 - profile(species).fan * tail * (0.2 + 0.8 * m.effort) * (0.5 + 0.5 * Math.sin(m.phase - 2.5 * tail));
+  }
+
+  // Integrate a constant-length spine from the nose; its tangent carries the
+  // turn history. Both renderers consume the same joints, ordered tail to nose.
+  function spine(m, species, bounds, strips, joints) {
+    const p = profile(species), ds = (bounds.x1 - bounds.x0) / strips;
+    let x = bounds.x1, y = 0, previous = 0;
+    for (let i = strips; i >= 0; i--) {
+      const u = (strips - i + 0.5) / strips;
+      const flex = smooth((u - 0.10) / 0.90);
+      const wave = p.wave * flex ** 1.47 * (0.10 + 0.90 * m.effort) * Math.sin(m.phase - flex * (p.delay + 0.40) * 5);
+      const angle = delayedTurn(m, p.delay * flex) + wave;
+      const j = i * 4;
+      joints[j] = x; joints[j + 1] = y; joints[j + 2] = (angle + previous) * 0.5;
+      joints[j + 3] = spread(m, bounds.x0 + ds * i, species);
+      x -= ds * Math.cos(angle); y -= ds * Math.sin(angle); previous = angle;
+    }
+    return joints;
+  }
+
+  const maxStrips = 22, joints = new Float64Array((maxStrips + 1) * 4);
+  function bend(m, x, species) {
+    spine(m, species, { x0: -78, x1: 48 }, maxStrips, joints);
+    return joints[4 * clamp(Math.round((x + 78) * maxStrips / 126), 0, maxStrips) + 1];
+  }
+
+  function draw(ctx, image, m, species, bounds, stripCount = maxStrips) {
     const iw = image.naturalWidth || image.width, ih = image.naturalHeight || image.height;
-    const width = bounds.x1 - bounds.x0, height = width * ih / iw;
-    const strips = clamp(Math.round(Number(stripCount) || 22), 6, 22), stripWidth = width / strips, overlap = 0.45;
+    const strips = clamp(Math.round(stripCount), 6, maxStrips);
+    const width = bounds.x1 - bounds.x0, ds = width / strips, height = width * ih / iw;
+    spine(m, species, bounds, strips, joints);
     for (let i = 0; i < strips; i++) {
-      const a = Math.max(bounds.x0, bounds.x0 + i * stripWidth - overlap);
-      const b = Math.min(bounds.x1, bounds.x0 + (i + 1) * stripWidth + overlap);
-      const center = bounds.x0 + (i + 0.5) * stripWidth;
-      const offset = bend(motion, center, species);
-      const slope = bend(motion, center + 0.5, species) - bend(motion, center - 0.5, species);
-      ctx.save(); ctx.translate(center, offset); ctx.rotate(Math.atan(slope));
-      ctx.scale(1, spread(motion, center, species));
-      ctx.drawImage(image, ((a - bounds.x0) / width) * iw, 0, ((b - a) / width) * iw, ih,
-        a - center, -height / 2, b - a, height);
+      const j = i * 4, a = Math.max(0, ds * i - 0.18), b = Math.min(width, ds * (i + 1) + 0.18);
+      ctx.save();
+      ctx.translate((joints[j] + joints[j + 4]) * 0.5, (joints[j + 1] + joints[j + 5]) * 0.5);
+      ctx.rotate(Math.atan2(joints[j + 5] - joints[j + 1], joints[j + 4] - joints[j]));
+      ctx.scale(1, (joints[j + 3] + joints[j + 7]) * 0.5);
+      ctx.drawImage(image, a * iw / width, 0, (b - a) * iw / width, ih, a - ds * (i + 0.5), -height / 2, b - a, height);
       ctx.restore();
     }
   }
-
-  return { create, advance, turn, bend, spread, draw };
+  return { create, advance, turn, recordHeading, spine, bend, spread, draw };
 });

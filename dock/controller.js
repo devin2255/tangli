@@ -6,7 +6,7 @@ const { createInterface } = require("node:readline");
 const { setTimeout: delay } = require("node:timers/promises");
 const { promisify } = require("node:util");
 const { app, BrowserWindow, Menu, clipboard, dialog, globalShortcut, ipcMain, screen, shell } = require("electron");
-const { normalizePin, normalizeSettings, pathKey, dockGeometry, groupWindows } = require("./model");
+const { normalizePin, normalizeSettings, pathKey, dockGeometry, groupWindows, anchoredPanelBounds } = require("./model");
 const { createNative } = require("./native");
 const { createSearch } = require("./search");
 
@@ -35,12 +35,15 @@ function createDock({ refreshTray, toggleDesktop, log }) {
   const resolvedPins = new Map();
   let appPaths = new Map();
   let settings = read();
-  let dock, searchWindow, settingsWindow, preview, guard, takeoverDisplay, switching;
+  let dock, searchWindow, searchOpening, settingsWindow, preview, guard, takeoverDisplay, switching, startupRepair;
+  let takeoverCancelled = false, restorePending = false;
   let takeoverReady = false, stateRevision = 0, backdropKey = "", backdrop = "fallback", shapeKey = "";
   let iconQueue = Promise.resolve(), refreshIcons, nextIconCheck = 0;
-  let clashWake, desktopToggle;
+  let desktopToggle;
+  let windowSwitch = Promise.resolve();
+  let popup, trayService, trayIdle;
   let poll, edgeTimer, showUntil = 0, pollPending = false, groups = new Map(), snapshot = "", geometry;
-  let running = [], shownPayload = "", fullscreen = false, maximized = false, closing = false, night = false, shortcut = false;
+  let running = [], barSession, fullscreen = false, maximized = false, closing = false, night = false, shortcut = false;
 
   function read() {
     try { return normalizeSettings(JSON.parse(fs.readFileSync(pref, "utf8"))); }
@@ -90,26 +93,34 @@ function createDock({ refreshTray, toggleDesktop, log }) {
   function load(window, page) {
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event) => event.preventDefault());
-    window.loadFile(path.join(web, page + ".html")).catch(log);
+    return window.loadFile(path.join(web, page + ".html"));
   }
 
   function createWindow() {
     if (alive(dock)) return dock;
-    dock = new BrowserWindow(windowOptions({
+    const window = new BrowserWindow(windowOptions({
       title: "塘里 Dock", frame: false, transparent: true, resizable: false, skipTaskbar: true,
       focusable: false, alwaysOnTop: true, width: 220, height: 60,
       hasShadow: false, minimizable: false, maximizable: false, fullscreenable: false,
     }));
-    dock.on("closed", () => {
+    dock = window;
+    window.on("closed", () => {
+      if (dock !== window) return;
       dock = null;
+      closePopup();
+      barSession = null;
       backdropKey = shapeKey = "";
       backdrop = "fallback";
-      shownPayload = "";
       if (!closing) stopGuard();
     });
-    dock.webContents.on("did-finish-load", () => { shownPayload = ""; renderDock(); updateVisibility(); });
-    load(dock, "bar");
-    return dock;
+    window.webContents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+      if (dock !== window || !barSession || !isMainFrame || isSameDocument) return;
+      barSession = null;
+      closePopup();
+      window.hide();
+    });
+    load(window, "bar").catch((error) => { if (dock === window) log(error); });
+    return window;
   }
 
   function showSettings() {
@@ -120,7 +131,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       }));
       settingsWindow.on("closed", () => { settingsWindow = null; });
       settingsWindow.once("ready-to-show", () => { settingsWindow?.show(); });
-      load(settingsWindow, "settings");
+      load(settingsWindow, "settings").catch(log);
     } else {
       if (settingsWindow.isMinimized()) settingsWindow.restore();
       settingsWindow.show();
@@ -128,27 +139,56 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     }
   }
 
+  function showSearchError(error) {
+    if (closing) return;
+    log(error);
+    void dialog.showMessageBox({
+      type: "error", title: "塘里搜索", message: "全盘搜索暂时无法使用", detail: "请重新打开搜索。错误详情已记录到 dock-error.log。",
+    }).catch(log);
+  }
+
   function showSearch() {
+    if (closing) return;
+    searchOpening ??= openSearch().catch(showSearchError).finally(() => { searchOpening = null; });
+    return searchOpening;
+  }
+
+  async function openSearch() {
     const target = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
     const width = Math.min(700, target.width - 24);
     const height = Math.min(560, target.height - 36);
     const bounds = { x: target.x + Math.round((target.width - width) / 2), y: target.y + Math.round((target.height - height) * .32), width, height };
-    if (!alive(searchWindow)) {
-      searchWindow = new BrowserWindow(windowOptions({
+    let window = searchWindow;
+    if (!alive(window)) {
+      window = new BrowserWindow(windowOptions({
         ...bounds, title: "塘里搜索", frame: false, resizable: false, skipTaskbar: true,
         backgroundColor: "#eff5ee", alwaysOnTop: true,
       }));
-      searchWindow.on("closed", () => { searchWindow = null; });
-      searchWindow.once("ready-to-show", () => {
-        if (alive(searchWindow)) { searchWindow.show(); searchWindow.focus(); send(searchWindow, "focus"); }
+      searchWindow = window;
+      window.on("show", () => search.setVisible(true));
+      window.on("hide", () => search.setVisible(false));
+      window.on("closed", () => { searchWindow = null; search.setVisible(false); });
+      try { await load(window, "search"); }
+      catch (error) {
+        if (alive(window)) window.destroy();
+        throw error;
+      }
+      if (!alive(window)) return;
+      window.webContents.on("render-process-gone", (_event, details) => {
+        if (closing || !alive(window)) return;
+        const visible = window.isVisible();
+        window.destroy();
+        const error = new Error(`搜索窗口已退出（${details.reason}，${details.exitCode}）`);
+        if (visible) showSearchError(error);
+        else log(error);
       });
-      load(searchWindow, "search");
     } else {
-      searchWindow.setBounds(bounds);
-      searchWindow.show();
-      searchWindow.focus();
-      send(searchWindow, "focus");
+      window.setBounds(bounds);
     }
+    if (closing || !alive(window)) return;
+    window.show();
+    window.focus();
+    send(window, "focus");
   }
 
   function pinAppKey(pin) {
@@ -166,18 +206,24 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     return key;
   }
 
-  function getIcon(entry, group) {
+  function getIcon(entry, group, forDock = true) {
     const appId = entry.type === "app" ? entry.target : group?.appId || "";
     const file = entry.type === "path" ? entry.target : group?.path || "";
     const handle = group?.windows[0]?.id || "0";
     const key = JSON.stringify([entry.id, appId, file, handle]);
     const cached = icons.get(key);
-    if (cached && (!cached.retry || Date.now() < cached.retry)) return cached.url;
+    if (cached && (!cached.retry || Date.now() < cached.retry)) {
+      cached.forDock ||= forDock;
+      return cached;
+    }
     if (icons.size >= 512) icons.delete(icons.keys().next().value);
-    const record = { url: cached?.url || "", retry: 0 };
+    const record = { url: cached?.url || "", retry: 0, forDock };
     icons.set(key, record);
-    iconQueue = iconQueue.then(async () => {
-      if (closing || !alive(dock)) { icons.delete(key); return; }
+    record.ready = iconQueue = iconQueue.then(async () => {
+      if (closing || !alive(dock) || (!record.forDock && popup?.kind !== "apps")) {
+        if (icons.get(key) === record) icons.delete(key);
+        return;
+      }
       let shortcutIcon = "", shortcutIndex = 0, shortcutTarget = "";
       if (/\.lnk$/i.test(file)) {
         try {
@@ -196,14 +242,15 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       // A newly visible HWND can publish its final WM_SETICON after its first paint.
       if (handle !== "0") record.retry = Date.now() + (cached ? 120000 : 1800);
       else if (!png) record.retry = Date.now() + 60000;
-      if (record.url && record.url !== cached?.url && !closing) {
+      if (record.forDock && record.url && record.url !== cached?.url && !closing) {
         refreshIcons ||= setTimeout(() => { refreshIcons = null; renderDock(); }, 40);
       }
     }).catch((error) => { record.retry = Date.now() + 60000; log(error); });
-    return record.url;
+    return record;
   }
 
   function updateBackdrop() {
+    const window = dock;
     const enabled = settings.material === "frosted";
     const dark = settings.followPond && night;
     const key = [hwnd(), enabled, dark].join("/");
@@ -211,14 +258,14 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     backdropKey = key;
     backdrop = "fallback";
     desktop.request("backdrop", { handle: hwnd(), enabled, dark }).then((active) => {
-      if (backdropKey !== key || !alive(dock)) return;
+      if (dock !== window || backdropKey !== key || !alive(window)) return;
       backdrop = active ? "native" : "fallback";
       renderDock();
     }).catch(log);
   }
 
   function renderDock() {
-    if (!alive(dock)) return;
+    if (!alive(dock) || !barSession) return;
     try {
       const pins = settings.pins.map((pin) => ({ ...pin, appKey: pinAppKey(pin) }));
       const keys = new Set(pins.map((pin) => pin.appKey).filter(Boolean));
@@ -236,24 +283,22 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       const activeGroups = groupWindows(windows, pins);
       const byId = new Map(activeGroups.map((group) => [group.id, group]));
       // Z-order changes when an app gains focus. Keep existing tiles in place.
-      const ordered = new Set([...groups.keys(), ...byId.keys()]);
+      // Windows can report the foreground app first. Refresh group contents in place.
+      for (const id of groups.keys()) if (!byId.has(id)) groups.delete(id);
+      for (const [id, group] of byId) groups.set(id, group);
       const pinned = new Set(pins.map((pin) => pin.id));
       const toItem = (entry, group) => ({
         id: entry.id,
         name: entry.name,
-        icon: getIcon(entry, group),
+        icon: getIcon(entry, group).url,
         pin: pinned.has(entry.id),
         count: group?.windows.length || 0,
         active: group?.windows.some((win) => win.active) || false,
       });
-      const items = pins.map((pin) => toItem(pin, byId.get(pin.id)));
-      const unpinned = [...ordered].filter((id) => byId.has(id) && !pinned.has(id)).map((id) => {
-        const group = byId.get(id);
-        return toItem(group, group);
-      });
-      groups = byId;
+      const items = pins.map((pin) => toItem(pin, groups.get(pin.id)));
+      const unpinned = [...groups.values()].filter((group) => !pinned.has(group.id)).map((group) => toItem(group, group));
       const target = takeoverDisplay || display();
-      geometry = dockGeometry(target, settings, items.length + unpinned.length + 4);
+      geometry = dockGeometry(target, settings, items.length + unpinned.length);
       if (JSON.stringify(dock.getBounds()) !== JSON.stringify(geometry.bounds)) dock.setBounds(geometry.bounds);
       updateBackdrop();
       const result = {
@@ -261,16 +306,16 @@ function createDock({ refreshTray, toggleDesktop, log }) {
         night: settings.followPond && night, pondColor: settings.followPond, backdrop, classicAcrylic, ...geometry, items, running: unpinned,
       };
       const serialized = JSON.stringify(result);
-      if (shownPayload !== serialized && !dock.webContents.isLoadingMainFrame()) {
-        shownPayload = serialized;
-        send(dock, "bar", result);
+      if (barSession.payload !== serialized) {
+        dock.webContents.send("tangli:dock:bar", result);
+        barSession.payload = serialized;
       }
       updateVisibility();
     } catch (error) { log(error); }
   }
 
   function updateVisibility() {
-    if (!alive(dock) || !geometry || dock.webContents.isLoadingMainFrame()) return;
+    if (!alive(dock) || !geometry || !barSession?.ready) return;
     const hideAtRest = settings.autohide || takeoverReady && !geometry.full && maximized;
     if (fullscreen || !hideAtRest) showUntil = 0;
     const pointer = screen.getCursorScreenPoint();
@@ -291,7 +336,8 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     if (hideAtRest && !fullscreen && (edgeHit || showUntil > now && overDockOrGap)) {
       showUntil = Math.max(showUntil, now + 520);
     }
-    const show = settings.enabled && !fullscreen && (!hideAtRest || showUntil > now || !!preview);
+    if (fullscreen) closePopup();
+    const show = settings.enabled && !fullscreen && (!hideAtRest || showUntil > now || !!preview || !!popup);
     if (show && !dock.isVisible()) dock.showInactive();
     else if (!show && dock.isVisible()) dock.hide();
   }
@@ -300,16 +346,16 @@ function createDock({ refreshTray, toggleDesktop, log }) {
 
   async function pollWindows() {
     if (pollPending || !settings.enabled || !alive(dock)) return;
+    const window = dock;
     pollPending = true;
     try {
-      const handle = hwnd();
-      const result = await desktop.request("windows", { monitorWindow: handle });
-      if (handle !== hwnd()) return;
+      const result = await desktop.request("windows", { monitorWindow: hwnd() });
+      if (dock !== window || !alive(window)) return;
       const payload = JSON.stringify(result.windows);
       fullscreen = result.fullscreen;
       maximized = result.maximized;
       const now = Date.now();
-      const retryIcons = nextIconCheck < now && [...icons.values()].some((icon) => icon.retry && icon.retry <= now);
+      const retryIcons = nextIconCheck < now && [...icons.values()].some((icon) => icon.forDock && icon.retry && icon.retry <= now);
       if (retryIcons) nextIconCheck = now + 3000;
       if (snapshot !== payload || retryIcons) {
         snapshot = payload;
@@ -317,14 +363,18 @@ function createDock({ refreshTray, toggleDesktop, log }) {
         renderDock();
       }
       updateVisibility();
+      if (restorePending && settings.takeover && !fullscreen && barSession?.ready
+        && screen.getAllDisplays().length === 1) {
+        restorePending = false;
+        void startTakeover().catch(report);
+      }
     } catch (error) {
-      if (running.length) { running = []; snapshot = ""; renderDock(); }
       log(error);
     } finally { pollPending = false; }
   }
 
   function setEnabled(value) {
-    save({ ...settings, enabled: value === true });
+    save({ ...settings, enabled: value === true, takeover: value === true && settings.takeover });
     if (settings.enabled) {
       showUntil = Date.now() + 2000;
       createWindow();
@@ -334,6 +384,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     } else {
       stopGuard();
       closePreview();
+      closePopup();
       clearInterval(poll); poll = null;
       clearInterval(edgeTimer); edgeTimer = null;
       geometry = null;
@@ -412,24 +463,49 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     return !!file && path.win32.basename(file).toLowerCase() === "clash-verge.exe";
   }
 
-  async function retryClashForeground() {
+  function queueWindowSwitch(switchTarget) {
+    const result = windowSwitch.then(switchTarget);
+    windowSwitch = result.catch(() => {});
+    return result;
+  }
+
+  async function retryForeground(args) {
     const window = dock;
     const binary = await native.executable();
-    if (!alive(window) || !window.isVisible()) return "blocked";
-    // A helper started by the foreground process can activate the target on behalf of the click.
-    window.setFocusable(true);
-    window.setSkipTaskbar(true);
-    try {
-      window.focus();
-      const { stdout } = await runFile(binary, ["focus-clash"], { windowsHide: true, timeout: 3500 });
-      return JSON.parse(stdout);
-    } finally {
+    if (closing || !alive(window)) return "blocked";
+    // The click can lend our process the foreground so its new helper can activate the target.
+    let borrowDock = !BrowserWindow.getFocusedWindow() && window.isVisible();
+    const releaseDock = () => {
+      if (!borrowDock) return;
+      borrowDock = false;
       if (alive(window)) window.setFocusable(false);
+    };
+    try {
+      if (borrowDock) {
+        window.setFocusable(true);
+        window.setSkipTaskbar(true);
+        window.focus();
+      }
+      const run = runFile(binary, args, { windowsHide: true, timeout: 3500 });
+      run.child.stdin?.on("error", () => {});
+      run.child.once("spawn", () => {
+        // Restore the Dock style before the helper transfers focus to the target.
+        releaseDock();
+        run.child.stdin.end("switch\n");
+      });
+      const { stdout } = await run;
+      return JSON.parse(stdout);
+    } catch (error) {
+      log(error);
+      return "blocked";
+    } finally {
+      releaseDock();
     }
   }
 
-  function wakeClash(target, toggle = false) {
-    clashWake ??= (async () => {
+  async function wakeClash(target, toggle = false) {
+    if (closing || !settings.enabled) return;
+    try {
       let result = await desktop.request("switch-clash", { toggle });
       if (result === "missing") {
         // A cold or lightweight instance may have no window to restore.
@@ -441,25 +517,34 @@ function createDock({ refreshTray, toggleDesktop, log }) {
         }
       }
       if (closing || !settings.enabled) return;
-      if (result === "blocked") result = await retryClashForeground();
+      if (result === "blocked") result = await retryForeground(["focus-clash"]);
       if (result !== "switched") throw new Error("Clash Verge 主窗口暂时无法显示");
-    })().finally(() => { clashWake = null; void pollWindows(); });
-    return clashWake;
-  }
-
-  async function switchWindow(group, win, toggle) {
-    const pin = entry(group.id);
-    const clash = clashTarget(pin, group);
-    if (clash) return wakeClash(clash, toggle);
-    try {
-      const switched = await desktop.request("activate", { handle: win.id, toggle });
-      if (switched) return;
     } finally {
       void pollWindows();
     }
-    const target = toggle && (pin || runningTarget(group));
-    if (target) return open(target);
-    throw new Error("这个窗口已关闭");
+  }
+
+  function switchWindow(group, win, toggle) {
+    return queueWindowSwitch(async () => {
+      if (closing || !settings.enabled) return;
+      const pin = entry(group.id);
+      const clash = clashTarget(pin, group);
+      if (clash) return wakeClash(clash, toggle);
+      try {
+        let result = await desktop.request("activate", { handle: win.id, pid: win.pid, toggle });
+        if (result === "blocked" && !closing && settings.enabled) {
+          result = await retryForeground(["focus-window", win.id, String(win.pid)]);
+        }
+        if (closing || !settings.enabled) return;
+        if (result === "switched") return;
+        if (result === "blocked") throw new Error("暂时无法切换到「" + group.name + "」");
+        const target = toggle && (pin || runningTarget(group));
+        if (target) return open(target);
+        throw new Error("这个窗口已关闭");
+      } finally {
+        void pollWindows();
+      }
+    });
   }
 
   function closePreview() {
@@ -468,11 +553,12 @@ function createDock({ refreshTray, toggleDesktop, log }) {
   }
 
   async function activate(id, x, y) {
+    closePopup();
     const group = groups.get(id);
     if (!group) {
       const pin = entry(id);
       const clash = clashTarget(pin);
-      return clash ? wakeClash(clash) : open(pin);
+      return clash ? queueWindowSwitch(() => wakeClash(clash)) : open(pin);
     }
     if (group.windows.length === 1) {
       return switchWindow(group, group.windows[0], true);
@@ -506,6 +592,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
 
   function menu(template) {
     if (!alive(dock)) return;
+    closePopup();
     showUntil = Date.now() + 6000;
     Menu.buildFromTemplate(template).popup({ window: dock, callback: () => { showUntil = Date.now() + 500; } });
   }
@@ -539,8 +626,177 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       { label: "Windows 设置", click: () => shell.openExternal("ms-settings:").catch(report) },
       { type: "separator" },
       { label: "Dock 设置", click: showSettings },
-      ...(takeoverReady ? [{ label: "恢复 Windows 任务栏", click: stopGuard }] : []),
+      ...(takeoverReady ? [{ label: "恢复 Windows 任务栏", click: restoreTaskbarFromMenu }] : []),
     ]);
+  }
+
+  function trayClient() {
+    clearTimeout(trayIdle);
+    return trayService ??= native.client("tray", [], 4500);
+  }
+
+  function closePopup() {
+    if (!popup) return;
+    const { window, kind } = popup;
+    popup = null;
+    if (alive(window)) window.destroy();
+    send(dock, kind + "-open", false);
+    if (kind === "tray" && !closing) {
+      clearTimeout(trayIdle);
+      trayIdle = setTimeout(() => { trayService?.stop(); trayService = null; }, 15000);
+      trayIdle.unref();
+    }
+  }
+
+  function sizePopup(panel) {
+    if (popup !== panel || !alive(dock) || !geometry) return;
+    const bounds = dock.getContentBounds();
+    const target = takeoverDisplay || display();
+    const area = takeoverReady ? target.bounds : target.workArea;
+    const next = panel.kind === "tray"
+      ? anchoredPanelBounds(bounds, panel.anchor, area, settings.edge, 288, 104 + 52 * Math.min(4, Math.ceil(panel.count / 5)))
+      : anchoredPanelBounds(bounds, panel.anchor, area, settings.edge, 420, 362);
+    const current = panel.window.getBounds();
+    if (Object.keys(next).some((key) => next[key] !== current[key])) panel.window.setBounds(next);
+  }
+
+  function readPopupAnchor(anchor, bounds) {
+    if (!anchor) return null;
+    const { x, y, width, height } = anchor;
+    if (![x, y, width, height].every(Number.isFinite) || x < 0 || y < 0 ||
+        width <= 0 || height <= 0 || x + width > bounds.width + 1 || y + height > bounds.height + 1) return null;
+    return { x, y, width, height };
+  }
+
+  async function togglePopup(kind, value) {
+    if (popup?.kind === kind) { closePopup(); return; }
+    if (!alive(dock) || !geometry || fullscreen) return;
+    const anchor = readPopupAnchor(value, dock.getContentBounds());
+    if (!anchor) return;
+    closePopup();
+    closePreview();
+    const window = new BrowserWindow(windowOptions({
+      title: kind === "tray" ? "塘里 后台应用" : "塘里 应用", parent: dock, frame: false, transparent: true,
+      resizable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false,
+      maximizable: false, minimizable: false, fullscreenable: false,
+    }));
+    const panel = popup = { window, kind, anchor, count: 0, ids: new Set(), shortcuts: new Map() };
+    sizePopup(panel);
+    window.on("closed", () => { if (popup === panel) closePopup(); });
+    window.on("blur", () => {
+      if (popup !== panel || !alive(dock)) return;
+      const cursor = screen.getCursorScreenPoint();
+      const b = dock.getContentBounds();
+      const { x, y, width, height } = panel.anchor;
+      // A click on the same button belongs to its toggle handler.
+      if (cursor.x >= b.x + x && cursor.x < b.x + x + width &&
+          cursor.y >= b.y + y && cursor.y < b.y + y + height) return;
+      closePopup();
+    });
+    window.webContents.on("render-process-gone", () => { if (popup === panel) closePopup(); });
+    send(dock, kind + "-open", true);
+    try {
+      await load(window, kind);
+      if (popup === panel) window.show();
+    } catch (error) {
+      if (popup !== panel) return;
+      closePopup();
+      throw error;
+    }
+  }
+
+  async function traySnapshot() {
+    const panel = popup;
+    if (!panel) return { entries: [] };
+    const value = await trayClient().request("tray-list");
+    if (popup !== panel) return { entries: [] };
+    panel.ids = new Set(value.entries.map((entry) => entry.id));
+    if (panel.count !== value.entries.length) {
+      panel.count = value.entries.length;
+      sizePopup(panel);
+    }
+    return { ...value, material: settings.material, night: settings.followPond && night };
+  }
+
+  async function trayAction(id, context, x, y) {
+    const panel = popup;
+    if (!panel?.ids.has(id) || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    const b = panel.window.getContentBounds();
+    const point = screen.dipToScreenPoint({ x: Math.round(b.x + Math.max(0, Math.min(x, b.width))),
+      y: Math.round(b.y + Math.max(0, Math.min(y, b.height))) });
+    await trayClient().request(context === true ? "tray-context" : "tray-invoke", { entryId: id, ...point });
+    if (popup === panel) closePopup();
+  }
+
+  async function readDesktopShortcuts(panel) {
+    panel.folders ??= launcher.request("desktop-folders").catch((error) => {
+      panel.folders = null;
+      throw error;
+    });
+    const { personal, shared } = await panel.folders;
+    const folders = [[personal, "个人桌面"], [shared, "公共桌面"]].filter(([folder]) => folder);
+    if (folders.length === 2 && pathKey(personal) === pathKey(shared)) folders.pop();
+    const lists = await Promise.allSettled(folders.map(async ([folder, source]) => {
+      const files = await fsp.readdir(folder, { withFileTypes: true });
+      return files.flatMap((file) => {
+        const extension = /\.(?:lnk|url|appref-ms|website)$/i.exec(file.name);
+        if (!extension || (!file.isFile() && !file.isSymbolicLink())) return [];
+        const shortcut = normalizePin({ target: path.join(folder, file.name), name: file.name.slice(0, extension.index) });
+        return shortcut ? [{ ...shortcut, source }] : [];
+      });
+    }));
+    const shortcuts = lists.flatMap((result) => result.status === "fulfilled" ? result.value : [])
+      .sort((a, b) => a.name.localeCompare(b.name, "zh-CN", { numeric: true }) || a.id.localeCompare(b.id));
+    panel.shortcuts = new Map(shortcuts.map((shortcut) => [shortcut.id, shortcut]));
+    return lists.some((result) => result.status === "rejected" && result.reason.code !== "ENOENT");
+  }
+
+  async function appsSnapshot(tab) {
+    const panel = popup;
+    let partial = false;
+    if (tab === "desktop") {
+      panel.reading ??= readDesktopShortcuts(panel).finally(() => { panel.reading = null; });
+      partial = await panel.reading;
+    }
+    const entries = tab === "desktop" ? [...panel.shortcuts.values()] : settings.pins;
+    const pinned = new Set(settings.pins.map((pin) => pin.id));
+    return {
+      entries: entries.map(({ id, name, source }) => ({ id, name, source, pinned: pinned.has(id) })),
+      partial, material: settings.material, night: settings.followPond && night,
+    };
+  }
+
+  function appsEntry(panel, tab, id) {
+    return tab === "desktop" ? panel.shortcuts.get(id) : entry(id);
+  }
+
+  async function appsIcons(tab, ids) {
+    if (!Array.isArray(ids)) return [];
+    const panel = popup;
+    return Promise.all(ids.slice(0, 20).map(async (id) => {
+      const target = appsEntry(panel, tab, id);
+      if (!target) return { id, icon: "" };
+      const record = getIcon(target, groups.get(id), false);
+      if (!record.url) await record.ready;
+      return { id, icon: record.url };
+    }));
+  }
+
+  async function appsAction(tab, id, action) {
+    const panel = popup;
+    const target = appsEntry(panel, tab, id);
+    if (!target) throw new Error("这个入口已移除，请重新选择");
+    if (action === "pin" && tab === "desktop") return addPins([target]);
+    if (action !== "open") return;
+    const group = tab === "common" ? groups.get(id) : null;
+    const existing = group?.windows.find((win) => win.active) || group?.windows[0];
+    if (existing) await switchWindow(group, existing, false);
+    else {
+      const clash = tab === "common" && clashTarget(target);
+      if (clash) await queueWindowSwitch(() => wakeClash(clash));
+      else await open(target);
+    }
+    if (popup === panel) closePopup();
   }
 
   function showDesktop() {
@@ -556,9 +812,21 @@ function createDock({ refreshTray, toggleDesktop, log }) {
   }
 
   function stopGuard() {
+    takeoverCancelled = true;
     const active = guard;
     if (active && !active.stdin.destroyed) active.stdin.end("stop\n");
     if (!active) void repairTaskbar().catch(report);
+  }
+
+  function restoreTaskbar() {
+    restorePending = false;
+    try { if (settings.takeover) save({ ...settings, takeover: false }); }
+    finally { stopGuard(); }
+  }
+
+  function restoreTaskbarFromMenu() {
+    try { restoreTaskbar(); }
+    catch (error) { report(error); }
   }
 
   async function startTakeover() {
@@ -567,10 +835,11 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       throw new Error("请先启用 Dock，并退出全屏应用");
     if (screen.getAllDisplays().length !== 1)
       throw new Error("当前接管支持单显示器。多屏时可以继续用并存模式");
-    if (!globalShortcut.register(restoreKey, stopGuard))
+    if (!globalShortcut.register(restoreKey, restoreTaskbarFromMenu))
       throw new Error("恢复快捷键被占用，未开始接管");
+    takeoverCancelled = false;
     switching = native.executable().then((binary) => new Promise((resolve, reject) => {
-      if (closing || !settings.enabled) { reject(new Error("Dock 已关闭")); return; }
+      if (takeoverCancelled || closing || !settings.enabled) { reject(new Error("已取消任务栏接管")); return; }
       takeoverDisplay = display();
       const child = spawn(binary, ["guard", String(process.pid), journal], {
         // libuv terminates non-detached Windows children when the parent process dies.
@@ -590,13 +859,19 @@ function createDock({ refreshTray, toggleDesktop, log }) {
         try { value = JSON.parse(line); } catch { return; }
         if (!value.ready || child.stdin.writableEnded || !settings.enabled || closing) return;
         clearTimeout(timer);
+        try { if (!settings.takeover) save({ ...settings, takeover: true }); }
+        catch (error) { stopGuard(); reject(error); return; }
         takeoverReady = true;
         resolve();
         notify();
       });
       child.once("close", (code) => {
         clearTimeout(timer);
-        if (guard === child) { guard = null; takeoverDisplay = null; takeoverReady = false; }
+        if (guard === child) {
+          guard = null;
+          takeoverDisplay = null;
+          takeoverReady = false;
+        }
         globalShortcut.unregister(restoreKey);
         if (!closing) {
           notify();
@@ -606,6 +881,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       });
     })).catch((error) => {
       if (!guard) globalShortcut.unregister(restoreKey);
+      log(error);
       throw error;
     }).finally(() => { switching = null; notify(); });
     notify();
@@ -613,17 +889,30 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     return state();
   }
 
+  async function restoreSavedTakeover() {
+    await startupRepair;
+    if (closing || !settings.enabled || !settings.takeover) return;
+    restorePending = true;
+    void pollWindows();
+  }
+
   function displaysChanged(_event, _display, metrics) {
     if (guard && (screen.getAllDisplays().length !== 1 || metrics?.some((metric) => ["bounds", "scaleFactor", "rotation"].includes(metric)))) {
       stopGuard();
     }
+    closePopup();
     renderDock();
     send(settingsWindow, "settings", state());
   }
 
-  function shape(rects) {
+  function shape(rects, anchor) {
     if (!alive(dock) || !Array.isArray(rects)) return;
     const { width, height } = dock.getBounds();
+    const nextAnchor = popup && popup.kind === anchor?.kind && readPopupAnchor(anchor.rect, { width, height });
+    if (nextAnchor) {
+      popup.anchor = nextAnchor;
+      sizePopup(popup);
+    }
     const clipped = settings.material === "transparent" ? rects.slice(0, 180).flatMap((r) => {
       if (![r.x, r.y, r.width, r.height].every(Number.isFinite)) return [];
       const x = Math.max(0, Math.floor(r.x));
@@ -633,9 +922,11 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       return w > 0 && h > 0 ? [{ x, y, width: w, height: h }] : [];
     }) : [];
     let region = clipped;
-    if (settings.material === "frosted" && !geometry?.full) {
-      const r = Math.min(classicAcrylic && backdrop === "native" ? 4 : 15, Math.floor(Math.min(width, height) / 2));
-      region = [{ x: 0, y: r, width, height: height - 2 * r }];
+    const lotus = settings.material === "lotus";
+    if (!geometry?.full && (lotus || settings.material === "frosted")) {
+      const maxRadius = Math.floor(Math.min(width, height) / 2);
+      const r = lotus ? maxRadius : Math.min(classicAcrylic && backdrop === "native" ? 4 : 15, maxRadius);
+      if (height > 2 * r) region = [{ x: 0, y: r, width, height: height - 2 * r }];
       for (let y = 0; y < r; y++) {
         const x = Math.round(r - Math.sqrt(r * r - (r - y - .5) ** 2));
         for (const row of [y, height - y - 1]) region.push({ x, y: row, width: width - 2 * x, height: 1 });
@@ -678,7 +969,27 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       notify();
       return state();
     });
-    handle("takeover", () => [settingsWindow], (value) => value ? startTakeover() : stopGuard());
+    handle("takeover", () => [settingsWindow], (value) => value ? startTakeover() : restoreTaskbar());
+    handle("bar-connect", () => [dock], () => {
+      if (barSession) return;
+      barSession = { ready: false, payload: "" };
+      renderDock();
+    });
+    handle("bar-ready", () => [dock], () => {
+      if (!barSession?.payload || barSession.ready) return;
+      barSession.ready = true;
+      updateVisibility();
+    });
+    const popupOwner = (kind) => () => [popup?.kind === kind ? popup.window : null];
+    handle("tray-toggle", () => [dock], (anchor) => togglePopup("tray", anchor));
+    handle("tray-snapshot", popupOwner("tray"), traySnapshot);
+    handle("tray-action", popupOwner("tray"), trayAction);
+    handle("tray-hide", popupOwner("tray"), closePopup);
+    handle("apps-toggle", () => [dock], (anchor) => togglePopup("apps", anchor));
+    handle("apps-snapshot", popupOwner("apps"), appsSnapshot);
+    handle("apps-icons", popupOwner("apps"), appsIcons);
+    handle("apps-action", popupOwner("apps"), appsAction);
+    handle("apps-hide", popupOwner("apps"), closePopup);
     handle("pick", () => [dock, settingsWindow], pick);
     handle("drop", () => [dock], (paths) => addPins(paths.map((target) => ({ target }))));
     handle("reorder", () => [dock], reorder);
@@ -702,7 +1013,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       const available = new Set(drives.map((drive) => drive.root));
       const roots = (Array.isArray(values) ? values : []).filter((root) => available.has(root) || settings.indexRoots.includes(root));
       save({ ...settings, indexRoots: roots });
-      await search.configure(settings.indexRoots);
+      search.configure(settings.indexRoots);
       notify();
       return state();
     });
@@ -731,13 +1042,16 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     if (settings.pins.some((pin) => pinAppKey(pin).startsWith("app:"))) void loadPinApps().catch(log);
     shortcut = globalShortcut.register(searchKey, showSearch);
     for (const event of ["display-added", "display-removed", "display-metrics-changed"]) screen.on(event, displaysChanged);
-    void repairTaskbar().catch(report);
-    void search.configure(settings.indexRoots);
+    startupRepair = repairTaskbar().catch(report);
+    search.configure(settings.indexRoots);
     if (settings.enabled) setEnabled(true);
   }
 
   function shutdown() {
     closing = true;
+    closePopup();
+    clearTimeout(trayIdle);
+    trayService?.stop();
     if (guard) stopGuard();
     closePreview();
     clearInterval(poll);
@@ -757,7 +1071,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     if (night !== next) { night = next; renderDock(); }
   }
 
-  return { start, shutdown, state, setEnabled, showSettings, showSearch, stopGuard, updateHour, report };
+  return { start, shutdown, state, setEnabled, showSettings, showSearch, restoreTaskbar, restoreSavedTakeover, updateHour, report };
 }
 
 module.exports = { createDock };

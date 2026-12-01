@@ -63,6 +63,9 @@ internal static class DeskInput {
   [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out RECT rect);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern bool IsWindow(IntPtr hwnd);
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+  [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr hwnd, ref POINT pt);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
   [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr hwnd, IntPtr rgn, bool redraw);
@@ -84,7 +87,12 @@ internal static class DeskInput {
   static IntPtr defHost;
   static int lastMoveTick;
   static bool overPond;
-  static int desktopGesture;
+  enum Route { Idle, Shell, Tap, Pond }
+  static Route left, right;
+  static POINT leftStart, rightStart;
+  static int leftScreen, rightScreen, dragX, dragY;
+  static IntPtr iconView;
+  static volatile RECT[] controls = new RECT[0];
   static readonly ConcurrentQueue<string> queue = new ConcurrentQueue<string>();
 
   [STAThread]
@@ -116,6 +124,9 @@ internal static class DeskInput {
     var writer = new Thread(Writer);
     writer.IsBackground = true;
     writer.Start();
+    var reader = new Thread(ReadControls);
+    reader.IsBackground = true;
+    reader.Start();
     SetWindowRgn(target, IntPtr.Zero, true);
     RefreshIcons();
     RECT wr;
@@ -156,6 +167,20 @@ internal static class DeskInput {
 
   static void Emit(string line) { queue.Enqueue(line); }
 
+  static void ReadControls() {
+    string line;
+    while ((line = Console.ReadLine()) != null) {
+      var next = new List<RECT>();
+      foreach (string item in line.Split(';')) {
+        string[] fields = item.Split(',');
+        RECT r = new RECT();
+        if (fields.Length == 4 && int.TryParse(fields[0], out r.left) && int.TryParse(fields[1], out r.top) &&
+            int.TryParse(fields[2], out r.right) && int.TryParse(fields[3], out r.bottom)) next.Add(r);
+      }
+      controls = next.ToArray();
+    }
+  }
+
   static string ClassOf(IntPtr hwnd) {
     if (hwnd == IntPtr.Zero) return "";
     var sb = new StringBuilder(128);
@@ -178,6 +203,8 @@ internal static class DeskInput {
   }
 
   static bool OnEnum(IntPtr hwnd, IntPtr lParam) {
+    string cls = ClassOf(hwnd);
+    if (cls != "Progman" && cls != "WorkerW") return true;
     IntPtr def = FindWindowEx(hwnd, IntPtr.Zero, "SHELLDLL_DefView", null);
     if (def != IntPtr.Zero) defHost = hwnd;
     return true;
@@ -239,6 +266,7 @@ internal static class DeskInput {
   static void RefreshIcons() {
     try {
       IntPtr lv = FindListView();
+      iconView = lv;
       // A hidden icon list can still report old item rectangles. They must not
       // make invisible icons block the pond's controls.
       if (lv == IntPtr.Zero || !IsWindowVisible(lv)) { icons = new RECT[0]; return; }
@@ -262,60 +290,105 @@ internal static class DeskInput {
   }
 
   static bool HitIcon(int x, int y) {
-    RECT[] list = icons;
+    return HitRect(icons, x, y);
+  }
+
+  static bool HitRect(RECT[] list, int x, int y) {
     for (int i = 0; i < list.Length; i++) {
       if (x >= list[i].left && x < list[i].right && y >= list[i].top && y < list[i].bottom) return true;
     }
     return false;
   }
 
-  static bool OnScreen(int x, int y) {
-    foreach (RECT r in screens) if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return true;
+  static int ScreenAt(POINT p) {
+    for (int i = 0; i < screens.Count; i++) {
+      RECT r = screens[i];
+      if (p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom) return i;
+    }
+    return -1;
+  }
+
+  static void LeavePond() {
+    if (overPond) { overPond = false; Emit("leave"); }
+  }
+
+  static void Button(string action, POINT p, int button) {
+    Emit(action + " " + p.x + " " + p.y + " " + button);
+  }
+
+  // Decide ownership on press and keep it through release, including when the
+  // cursor crosses an icon, a window or a monitor during an Explorer drag.
+  static bool RouteMouse(uint msg, POINT p, int screen, bool water, bool control, bool shellVisible, bool modifier, int wheel) {
+    if (left == Route.Tap && (!water || control || modifier || screen != leftScreen || msg == WM_RBUTTONDOWN ||
+        Math.Abs(p.x - leftStart.x) >= dragX || Math.Abs(p.y - leftStart.y) >= dragY)) left = Route.Shell;
+    if (msg == WM_LBUTTONDOWN) {
+      leftStart = p; leftScreen = screen;
+      if (!water || right != Route.Idle || (shellVisible && modifier)) left = Route.Shell;
+      else if (control || !shellVisible) left = Route.Pond;
+      else {
+        left = Route.Tap;
+        dragX = Math.Max(1, GetSystemMetrics(68)); // SM_CXDRAG / SM_CYDRAG
+        dragY = Math.Max(1, GetSystemMetrics(69));
+      }
+      if (left == Route.Pond) Button("down", p, 0);
+      else LeavePond();
+      return left == Route.Pond;
+    }
+    if (msg == WM_LBUTTONUP) {
+      Route owner = left; left = Route.Idle;
+      if (owner == Route.Tap) Button("tap", leftStart, 0);
+      if (owner == Route.Pond) {
+        if (water && screen == leftScreen) Button("up", p, 0);
+        else Button("cancel", leftStart, 0);
+      }
+      return owner == Route.Pond;
+    }
+    if (msg == WM_RBUTTONDOWN) {
+      rightStart = p; rightScreen = screen;
+      right = water && left == Route.Idle ? Route.Pond : Route.Shell;
+      if (right == Route.Pond) Button("down", p, 2);
+      return right == Route.Pond;
+    }
+    if (msg == WM_RBUTTONUP) {
+      Route owner = right; right = Route.Idle;
+      if (owner == Route.Pond && water && screen == rightScreen) Button("up", p, 2);
+      else if (owner == Route.Pond) Button("cancel", rightStart, 2);
+      return owner == Route.Pond;
+    }
+    if (!water || left == Route.Tap || left == Route.Shell || right == Route.Shell ||
+        (left == Route.Pond && leftScreen != screen)) { LeavePond(); return false; }
+    overPond = true;
+    if (msg == WM_MOUSEMOVE) {
+      int now = Environment.TickCount;
+      if (unchecked(now - lastMoveTick) >= 16) {
+        lastMoveTick = now;
+        Emit("move " + p.x + " " + p.y);
+      }
+    } else if (msg == WM_MOUSEWHEEL) {
+      Button("wheel", p, wheel); return true;
+    }
     return false;
-  }
-
-  static void NoteDown(uint msg) {
-    if (msg == WM_LBUTTONDOWN) desktopGesture |= 1;
-    if (msg == WM_RBUTTONDOWN) desktopGesture |= 2;
-  }
-
-  static void NoteUp(uint msg) {
-    if (msg == WM_LBUTTONUP) desktopGesture &= ~1;
-    if (msg == WM_RBUTTONUP) desktopGesture &= ~2;
   }
 
   static IntPtr OnMouse(int nCode, IntPtr wParam, IntPtr lParam) {
     if (nCode < 0 || target == IntPtr.Zero) return CallNextHookEx(hook, nCode, wParam, lParam);
     var info = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
     uint msg = unchecked((uint)wParam.ToInt64());
-    if (desktopGesture != 0) {
-      NoteUp(msg);
+    POINT p = info.pt;
+    int screen = ScreenAt(p);
+    if (msg == WM_MOUSEMOVE && (left == Route.Shell || right == Route.Shell)) {
+      LeavePond();
       return CallNextHookEx(hook, nCode, wParam, lParam);
     }
-    IntPtr under = WindowFromPoint(info.pt);
-    bool icon = HitIcon(info.pt.x, info.pt.y);
-    if (!OnScreen(info.pt.x, info.pt.y) || !OnDesktop(under) || icon) {
-      if (icon && (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN)) NoteDown(msg);
-      if (overPond) { overPond = false; Emit("leave"); }
-      return CallNextHookEx(hook, nCode, wParam, lParam);
-    }
-    overPond = true;
-    if (msg == WM_MOUSEMOVE) {
-      int now = Environment.TickCount;
-      if (unchecked(now - lastMoveTick) >= 16) {
-        lastMoveTick = now;
-        Emit("move " + info.pt.x + " " + info.pt.y);
-      }
-    } else if (msg == WM_LBUTTONDOWN) Emit("down " + info.pt.x + " " + info.pt.y + " 0");
-    else if (msg == WM_LBUTTONUP) Emit("up " + info.pt.x + " " + info.pt.y + " 0");
-    else if (msg == WM_RBUTTONDOWN) Emit("down " + info.pt.x + " " + info.pt.y + " 2");
-    else if (msg == WM_RBUTTONUP) Emit("up " + info.pt.x + " " + info.pt.y + " 2");
-    else if (msg == WM_MOUSEWHEEL) {
-      int delta = (short)((info.mouseData >> 16) & 0xffff);
-      Emit("wheel " + info.pt.x + " " + info.pt.y + " " + delta);
-    }
-    bool button = msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP || msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP || msg == WM_MOUSEWHEEL;
-    if (button) return (IntPtr)1;
+    // Explorer may be rebuilding its view. Default to native gestures until
+    // a known icon layer is explicitly hidden (e.g. by Dock takeover).
+    bool knownView = iconView != IntPtr.Zero && IsWindow(iconView);
+    bool visible = !knownView || IsWindowVisible(iconView);
+    bool water = screen >= 0 && OnDesktop(WindowFromPoint(p)) && !(knownView && visible && HitIcon(p.x, p.y));
+    bool modifier = (msg == WM_LBUTTONDOWN || left == Route.Tap) &&
+      (GetAsyncKeyState(0x11) < 0 || GetAsyncKeyState(0x10) < 0 || GetAsyncKeyState(0x12) < 0);
+    if (RouteMouse(msg, p, screen, water, HitRect(controls, p.x, p.y), visible, modifier, (short)(info.mouseData >> 16)))
+      return (IntPtr)1;
     return CallNextHookEx(hook, nCode, wParam, lParam);
   }
 }

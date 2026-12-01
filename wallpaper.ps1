@@ -88,10 +88,13 @@ public static class DeskWp {
   static EnumProc keep;
 
   static bool OnEnum(IntPtr hWnd, IntPtr lParam) {
+    string cls = ClassOf(hWnd);
+    if (cls != "Progman" && cls != "WorkerW") return true;
     IntPtr def = FindWindowEx(hWnd, IntPtr.Zero, "SHELLDLL_DefView", null);
     if (def != IntPtr.Zero) {
       host = hWnd;
       worker = FindWindowEx(IntPtr.Zero, hWnd, "WorkerW", null);
+      return false;
     }
     return true;
   }
@@ -113,8 +116,9 @@ public static class DeskWp {
     keep = OnEnum;
     EnumWindows(keep, IntPtr.Zero);
     if (worker != IntPtr.Zero) return worker;
-    if (host != IntPtr.Zero) return host;
-    return progman;
+    // Explorer can create Progman before its icon view exists. Let the
+    // caller retry rather than reporting an invisible desktop as attached.
+    return host;
   }
 
   static bool IsRaisedDesktop(IntPtr parent) {
@@ -206,11 +210,12 @@ public static class DeskWp {
       return "ERR layered";
     }
     SetParent(hwnd, parent);
+    int parentError = Marshal.GetLastWin32Error();
     IntPtr now = GetAncestor(hwnd, 1);
     if (now != parent) {
       SetWindowLongPtr(hwnd, -16, new IntPtr(style));
       SetWindowLongPtr(hwnd, -20, new IntPtr(ex));
-      return "ERR parent style=" + style + " ex=" + ex + " now=" + now.ToInt64();
+      return "ERR parent win32=" + parentError + " style=" + style + " ex=" + ex + " now=" + now.ToInt64();
     }
     string result = Place(hwnd, parent, left, top, width, height);
     if (result.StartsWith("ERR")) {

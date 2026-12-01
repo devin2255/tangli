@@ -51,16 +51,18 @@
   let demo = "auto";
   let musicOverride = "auto";
   let systemMusicPlaying = false;
+  const rhythmKey = "bitan.music.rhythm";
   let rhythmEnabled = true;
-  try { rhythmEnabled = localStorage.getItem("bitan.music.rhythm") !== "0"; } catch (_) { /* Use the default. */ }
+  try { rhythmEnabled = localStorage.getItem(rhythmKey) !== "0"; } catch (_) { /* Use the default. */ }
   function setRhythmEnabled(value) {
-    rhythmEnabled = !!value;
-    try { localStorage.setItem("bitan.music.rhythm", rhythmEnabled ? "1" : "0"); } catch (_) { /* The setting is optional. */ }
+    rhythmEnabled = value;
+    $("music-rhythm").checked = rhythmEnabled;
     Pond.setMusicRhythmEnabled(rhythmEnabled);
+    applyMusicShow();
     if (window.systemMusic && window.systemMusic.setRhythmEnabled) window.systemMusic.setRhythmEnabled(rhythmEnabled).catch(() => {});
   }
   function applyMusicShow() {
-    Pond.setMusicPlaying(musicOverride !== "auto" || systemMusicPlaying);
+    Pond.setMusicPlaying(musicOverride !== "auto" || (rhythmEnabled && systemMusicPlaying));
     Pond.setMusicFormation(PondPerformance.formations.includes(musicOverride) ? musicOverride : "auto");
   }
   let tool = "brush";
@@ -74,9 +76,19 @@
     document.body.classList.toggle("wallpaper-mode", wallpaperOn);
   }
   const view = $("koi-view");
-  const pattern = document.createElement("canvas");
-  pattern.width = view.width;
-  pattern.height = view.height;
+  const speciesPicker = $("custom-fish-species");
+  const fishDrafts = new Map();
+  let pattern;
+
+  function draftFor(species) {
+    if (!fishDrafts.has(species)) {
+      const layer = document.createElement("canvas");
+      layer.width = view.width;
+      layer.height = view.height;
+      fishDrafts.set(species, layer);
+    }
+    return fishDrafts.get(species);
+  }
 
   function weatherName(code) {
     const map = {
@@ -106,12 +118,12 @@
     return NAMES[Math.floor(Math.random() * NAMES.length)];
   }
 
-  function toast(text) {
+  function toast(text, duration = 2200) {
     const el = $("toast");
     el.textContent = text;
     el.classList.remove("hidden");
     clearTimeout(toast._t);
-    toast._t = setTimeout(() => el.classList.add("hidden"), 2200);
+    toast._t = setTimeout(() => el.classList.add("hidden"), duration);
   }
 
   function openOverlay(id) {
@@ -417,21 +429,29 @@
   function refreshFishCountStatus() {
     const result = PondFish.validate(fishCountInput());
     const status = $("fish-count-status");
-    status.textContent = result.ok ? `普通鱼共 ${result.total} 条，上限 ${PondFish.maxTotal} 条；自绘锦鲤另计。` : result.error;
+    status.textContent = result.ok ? `普通鱼共 ${result.total} 条，上限 ${PondFish.maxTotal} 条，自绘鱼另计。` : result.error;
     status.classList.toggle("error", !result.ok);
     $("fish-save").disabled = !result.ok;
+  }
+
+  function showFishSize(size) {
+    $("fish-size").value = String(size);
+    $("fish-size").setAttribute("aria-valuetext", size + "%");
+    $("fish-size-value").value = size + "%";
+    $("fish-size-down").disabled = size <= PondFish.size.min;
+    $("fish-size-up").disabled = size >= PondFish.size.max;
   }
 
   function renderFishSettings() {
     $("boss-visible").checked = Pond.bossVisible();
     $("friend-visible").checked = Pond.friendVisible();
-    $("music-rhythm").checked = rhythmEnabled;
     $("performance-mode").value = Pond.getPerformanceMode();
     document.querySelectorAll('input[name="boss-outfit"]').forEach((el) => { el.checked = el.value === Pond.bossOutfit(); });
     document.querySelectorAll('input[name="friend-outfit"]').forEach((el) => { el.checked = el.value === Pond.friendOutfit(); });
     $("outfit-status").textContent = "";
     $("friend-outfit-status").textContent = "";
     const counts = Pond.getFishCounts();
+    showFishSize(Pond.getFishSize());
     const box = $("fish-counts");
     box.textContent = "";
     PondFish.species.forEach((item) => {
@@ -461,6 +481,7 @@
   function openFishSettings() {
     renderFishSettings();
     openOverlay("overlay-fish");
+    $("fish-counts").closest(".fish-settings-body").scrollTop = 0;
   }
 
   function renderRank() {
@@ -483,7 +504,7 @@
       name.textContent = fish.name;
       const id = document.createElement("div");
       id.className = "id";
-      id.textContent = (fish.custom ? "自绘锦鲤" : PondFish.nameFor(fish.species)) + " #" + String(fish.num).padStart(3, "0");
+      id.textContent = (fish.custom ? "自绘" : "") + PondFish.nameFor(fish.species) + " #" + String(fish.num).padStart(3, "0");
       text.appendChild(name);
       text.appendChild(id);
       who.appendChild(no);
@@ -507,8 +528,32 @@
       g.translate(view.width, 0);
       g.scale(-1, 1);
     }
-    Pond.drawKoiPreview(g, view, pattern);
+    const ready = Pond.drawCustomFishPreview(g, view, pattern, speciesPicker.value);
     g.restore();
+    return ready;
+  }
+
+  async function showFishDraft() {
+    const species = speciesPicker.value;
+    const status = $("custom-fish-art-status");
+    const releaseButton = $("btn-release");
+    drawing = false;
+    pattern = draftFor(species);
+    releaseButton.disabled = !composite();
+    status.hidden = !releaseButton.disabled;
+    if (!releaseButton.disabled) return;
+    status.textContent = "正在加载鱼形…";
+    await Pond.whenCustomFishArtReady(species);
+    if (species !== speciesPicker.value) return;
+    releaseButton.disabled = !composite();
+    status.hidden = !releaseButton.disabled;
+    status.textContent = releaseButton.disabled ? "鱼形加载失败，请选择其他品种" : "";
+  }
+
+  function openCustomFish() {
+    renderGallery();
+    openOverlay("overlay-koi");
+    showFishDraft();
   }
 
   function syncSizeLabel() {
@@ -527,7 +572,7 @@
   function paintTo(pt) {
     const g = pattern.getContext("2d");
     g.save();
-    g.clip(Pond.koiClipPath(view.width, view.height));
+    if (speciesPicker.value === "koi") g.clip(Pond.koiClipPath(view.width, view.height));
     g.lineCap = "round";
     g.lineJoin = "round";
     g.lineWidth = Number($("brush-size").value);
@@ -561,7 +606,7 @@
     if (!rows.length) {
       const empty = document.createElement("div");
       empty.className = "empty-note";
-      empty.textContent = "还没有自己画的锦鲤。画一条，放进池塘吧。";
+      empty.textContent = "还没有放养自绘鱼。";
       box.appendChild(empty);
       return;
     }
@@ -574,32 +619,32 @@
       const name = document.createElement("div");
       name.className = "g-name";
       name.textContent = fish.name;
+      const species = document.createElement("div");
+      species.className = "g-species";
+      species.textContent = PondFish.nameFor(fish.species);
       const del = document.createElement("button");
       del.type = "button";
       del.textContent = "删除";
       del.addEventListener("click", () => {
-        Pond.removeCustom(fish.num);
-        renderGallery();
-        toast(fish.name + " 游走了");
+        toast(Pond.removeCustom(fish.num) ? fish.name + " 游走了" : "删除失败，请重试");
       });
-      card.appendChild(img);
-      card.appendChild(name);
-      card.appendChild(del);
+      card.append(img, name, species, del);
       box.appendChild(card);
     });
   }
 
   function release() {
+    if ($("btn-release").disabled) return;
     const name = cleanName($("koi-name").value) || randomName();
-    composite();
     const fish = Pond.addCustom({
       name,
+      species: speciesPicker.value,
       scale: Number($("body-scale").value) / 100,
       src: Pond.exportPaint(pattern),
-      v: 2,
+      v: 3,
     });
     if (!fish) {
-      toast("这条鱼没有放进去");
+      toast("放养失败，画稿已保留");
       return;
     }
     pattern.getContext("2d").clearRect(0, 0, pattern.width, pattern.height);
@@ -607,7 +652,6 @@
     $("body-scale").value = "100";
     syncSizeLabel();
     composite();
-    renderGallery();
     toast(name + " 已经游进池塘");
   }
 
@@ -617,14 +661,14 @@
     const items = [
       ["在这里投喂", () => Pond.feed(x, y)],
       ["排行榜", () => { renderRank(); openOverlay("overlay-rank"); }],
-      ["我的锦鲤", () => { renderGallery(); openOverlay("overlay-koi"); }],
+      ["自绘鱼", openCustomFish],
       ["池塘设置", openFishSettings],
       [window.pondJournal.hidden() ? "显示池畔小记" : "隐藏池畔小记", window.pondJournal.toggleVisible],
       [Pond.bossVisible() ? "隐藏第一位好兄弟" : "显示第一位好兄弟", () => Pond.setBossVisible(!Pond.bossVisible())],
       [Pond.friendVisible() ? "隐藏第二位好兄弟" : "显示第二位好兄弟", () => Pond.setFriendVisible(!Pond.friendVisible())],
       [Pond.bossSound() ? "关闭鞭子音效" : "开启鞭子音效", () => Pond.setBossSound(!Pond.bossSound())],
       ["设置城市", () => openOverlay("overlay-city")],
-      [wallpaperOn ? "退出全屏" : "全屏", toggleFull],
+      [window.wallpaper ? (wallpaperOn ? "恢复窗口" : "铺到桌面") : (document.fullscreenElement ? "退出全屏" : "全屏"), toggleFull],
     ];
     if (window.appUpdates) items.splice(items.length - 1, 0, ["检查更新", () => window.appUpdates.check().catch(() => {})]);
     if (window.desktopTools) items.splice(items.length - 1, 0,
@@ -649,7 +693,7 @@
 
   function toggleFull() {
     if (window.wallpaper) {
-      window.wallpaper.toggle().then((state) => setWallpaperMode(state && state.on)).catch(() => {});
+      window.wallpaper.toggle().then((state) => setWallpaperMode(state && state.on)).catch(() => toast("切换桌面模式失败，请从塘里托盘菜单重试。", 6500));
       return;
     }
     if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
@@ -762,11 +806,17 @@
   function bind() {
     $("btn-city").addEventListener("click", () => openOverlay("overlay-city"));
     $("btn-rank").addEventListener("click", () => { renderRank(); openOverlay("overlay-rank"); });
-    $("btn-koi").addEventListener("click", () => { renderGallery(); composite(); openOverlay("overlay-koi"); });
+    $("btn-koi").addEventListener("click", openCustomFish);
+    for (const { id, name } of PondFish.species) speciesPicker.add(new Option(name, id));
+    speciesPicker.addEventListener("change", showFishDraft);
     $("btn-fish").addEventListener("click", openFishSettings);
     $("boss-visible").addEventListener("change", () => Pond.setBossVisible($("boss-visible").checked));
     $("friend-visible").addEventListener("change", () => Pond.setFriendVisible($("friend-visible").checked));
-    $("music-rhythm").addEventListener("change", () => setRhythmEnabled($("music-rhythm").checked));
+    $("music-rhythm").addEventListener("change", (event) => {
+      const enabled = event.target.checked;
+      try { localStorage.setItem(rhythmKey, enabled ? "1" : "0"); } catch (_) { /* The setting is optional. */ }
+      setRhythmEnabled(enabled);
+    });
     $("performance-mode").addEventListener("change", () => Pond.setPerformanceMode($("performance-mode").value));
     function bindOutfit(name, statusId, read, apply) {
       const selector = `input[name="${name}"]`;
@@ -781,20 +831,27 @@
     }
     bindOutfit("boss-outfit", "outfit-status", () => Pond.bossOutfit(), (value) => Pond.setBossOutfit(value));
     bindOutfit("friend-outfit", "friend-outfit-status", () => Pond.friendOutfit(), (value) => Pond.setFriendOutfit(value));
+    const fishSize = $("fish-size");
+    fishSize.min = String(PondFish.size.min);
+    fishSize.max = String(PondFish.size.max);
+    fishSize.addEventListener("input", () => showFishSize(fishSize.valueAsNumber));
+    $("fish-size-down").addEventListener("click", () => showFishSize(Math.max(PondFish.size.min, fishSize.valueAsNumber - 5)));
+    $("fish-size-up").addEventListener("click", () => showFishSize(Math.min(PondFish.size.max, fishSize.valueAsNumber + 5)));
     $("fish-defaults").addEventListener("click", () => {
       const defaults = PondFish.defaults();
       PondFish.species.forEach((item) => { $("fish-count-" + item.id).value = String(defaults[item.id]); });
+      showFishSize(PondFish.size.normal);
       refreshFishCountStatus();
     });
     $("fish-save").addEventListener("click", () => {
-      const result = Pond.setFishCounts(fishCountInput());
+      const result = Pond.setFishCounts(fishCountInput(), fishSize.valueAsNumber);
       if (!result.ok) {
         $("fish-count-status").textContent = result.error;
         $("fish-count-status").classList.add("error");
         return;
       }
       closeOverlay("overlay-fish");
-      toast("鱼群数量已更新");
+      toast("鱼群设置已保存");
     });
     $("btn-demo").addEventListener("click", (e) => {
       e.stopPropagation();
@@ -826,7 +883,7 @@
       });
     });
     view.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || $("btn-release").disabled) return;
       drawing = true;
       try { view.setPointerCapture(e.pointerId); } catch (err) { /* 桌面模式下的点击不是系统指针，捕获会失败 */ }
       lastPt = localPoint(e);
@@ -859,9 +916,9 @@
         $("menu").classList.add("hidden");
         $("demo-menu").classList.add("hidden");
       }
-      if (e.key === "F11") {
+      if ((e.key === "F11" || e.code === "F11") && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
         e.preventDefault();
-        if (!window.wallpaper) toggleFull();
+        if (!e.repeat) toggleFull();
       }
     });
     setTimeout(() => $("hint").classList.add("fade"), 9000);
@@ -907,7 +964,7 @@
     try {
       switch (event.key) {
         case "bitan.fish-counts.v1":
-          if (event.newValue) Pond.setFishCounts(JSON.parse(event.newValue));
+          Pond.syncFishSettings();
           break;
         case "bitan.customs": Pond.syncCustoms(JSON.parse(event.newValue || "[]")); break;
         case "bitan.boss.visible":
@@ -927,10 +984,11 @@
         case "bitan.boss.sound":
           if (Pond.bossSound() !== (event.newValue === "1")) Pond.setBossSound(event.newValue === "1");
           break;
-        case "bitan.music.rhythm":
-          if (rhythmEnabled !== (event.newValue !== "0")) setRhythmEnabled(event.newValue !== "0");
-          $("music-rhythm").checked = rhythmEnabled;
+        case rhythmKey: {
+          const enabled = localStorage.getItem(rhythmKey) !== "0";
+          if (enabled !== rhythmEnabled) setRhythmEnabled(enabled);
           break;
+        }
         case "bitan.performance.mode":
           if (Pond.getPerformanceMode() !== (event.newValue || "auto")) Pond.setPerformanceMode(event.newValue || "auto");
           $("performance-mode").value = Pond.getPerformanceMode();
@@ -950,12 +1008,12 @@
     } catch (_) { /* Ignore malformed data from an older version. */ }
   });
   if (window.wallpaper) {
+    window.wallpaper.onNotice?.((message) => toast(message, 6500));
     let stateVersion = 0;
     window.wallpaper.onChange((on) => { stateVersion++; setWallpaperMode(on); });
     window.wallpaper.state().then((state) => { if (!stateVersion) setWallpaperMode(state && state.on); }).catch(() => {});
   } else document.addEventListener("fullscreenchange", () => setWallpaperMode(!!document.fullscreenElement));
   syncSizeLabel();
-  composite();
   restore();
   applyAtmosphere();
   clockTick();

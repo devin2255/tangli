@@ -11,11 +11,16 @@ internal sealed class TaskbarGuard : NativeWindow, IDisposable
 {
     private const uint ReadState = 4, WriteState = 10;
     private const ulong AutoHide = 1;
+    private const int StartupHideTimeout = 2800, RunningHideTimeout = 950;
+    private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoZOrder = 0x0004, SwpNoActivate = 0x0010;
+    private const uint SwpHideWindow = 0x0080, SwpNoSendChanging = 0x0400, SwpAsyncWindowPos = 0x4000;
     private const string MutexName = @"Local\Tangli.Dock.TaskbarGuard";
+    private static readonly string[] DesktopHosts = { "Progman", "WorkerW" };
     private readonly string journal;
     private readonly int parentPid;
     private readonly System.Windows.Forms.Timer monitor;
     private IntPtr originalShell;
+    private IntPtr desktopIcons;
     private IntPtr shellEventHook;
     private readonly WinEvent onShow;
     private ulong before, applied;
@@ -34,6 +39,7 @@ internal sealed class TaskbarGuard : NativeWindow, IDisposable
     [DllImport("shell32.dll")] private static extern UIntPtr SHAppBarMessage(uint message, ref AppBarData data);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr handle);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr handle, int command);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr handle, IntPtr after, int x, int y, int width, int height, uint flags);
     private delegate void WinEvent(IntPtr hook, uint evt, IntPtr window, int obj, int child, uint thread, uint time);
     [DllImport("user32.dll")] private static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr library, WinEvent callback, uint pid, uint thread, uint flags);
     [DllImport("user32.dll")] private static extern bool UnhookWinEvent(IntPtr hook);
@@ -43,7 +49,8 @@ internal sealed class TaskbarGuard : NativeWindow, IDisposable
         journal = file;
         parentPid = pid;
         onShow = delegate(IntPtr hook, uint evt, IntPtr window, int obj, int child, uint thread, uint time) {
-            if (!stopping && window == originalShell && obj == 0 && child == 0 && IsWindowVisible(window))
+            if (!stopping && obj == 0 && child == 0 &&
+                (window == desktopIcons || window == originalShell) && IsWindowVisible(window))
                 ShowWindowAsync(window, 0);
         };
         CreateHandle(new CreateParams { Caption = "Tangli taskbar recovery", Style = unchecked((int)0x80000000) });
@@ -89,9 +96,9 @@ internal sealed class TaskbarGuard : NativeWindow, IDisposable
                     guard.Start();
                     var input = new Thread(delegate()
                     {
-                        Console.ReadLine();
-                        if (guard.Handle != IntPtr.Zero)
-                            DesktopApi.PostMessage(guard.Handle, DesktopApi.WmClose, IntPtr.Zero, IntPtr.Zero);
+                        string line;
+                        while ((line = Console.ReadLine()) != null && line != "stop") { }
+                        if (guard.Handle != IntPtr.Zero) DesktopApi.PostMessage(guard.Handle, DesktopApi.WmClose, IntPtr.Zero, IntPtr.Zero);
                     });
                     input.IsBackground = true;
                     input.Start();
@@ -141,17 +148,62 @@ internal sealed class TaskbarGuard : NativeWindow, IDisposable
                 }
             }
         }
-        if (values.Length == 4 && ReadBinPreference() == "1") WriteBinPreference(values[3]);
+        if (values.Length == 4)
+        {
+            string saved = values[3];
+            if (saved == "icons-visible" || saved == "icons-hidden")
+            {
+                IntPtr icons = FindDesktopIcons();
+                if (icons == IntPtr.Zero || !SetVisible(icons, saved == "icons-visible", DesktopIconsVisible)) return false;
+            }
+            // Takeovers from older versions saved only the Recycle Bin preference.
+            else if (ReadBinPreference() == "1") WriteBinPreference(saved);
+        }
         File.Delete(file);
         return true;
     }
 
     private static bool SetVisible(IntPtr window, bool show)
     {
-        if (IsWindowVisible(window) == show) return true;
+        return SetVisible(window, show, IsWindowVisible);
+    }
+
+    private static bool SetVisible(IntPtr window, bool show, Func<IntPtr, bool> visible)
+    {
+        if (visible(window) == show) return true;
         ShowWindowAsync(window, show ? 8 : 0); // SW_SHOWNA preserves the foreground app.
-        for (int i = 0; i < 12 && IsWindowVisible(window) != show; i++) Thread.Sleep(20);
-        return IsWindowVisible(window) == show;
+        for (int i = 0; i < 12 && visible(window) != show; i++) Thread.Sleep(20);
+        return visible(window) == show;
+    }
+
+    private static bool HideTaskbar(IntPtr window, int timeout, int quietPeriod = 0)
+    {
+        var clock = Stopwatch.StartNew();
+        long hiddenSince = -1, nextRequest = 0;
+        do
+        {
+            if (Shell != window) return false;
+            long elapsed = clock.ElapsedMilliseconds;
+            if (!IsWindowVisible(window))
+            {
+                if (hiddenSince < 0) hiddenSince = elapsed;
+                if (elapsed - hiddenSince >= quietPeriod) return true;
+            }
+            else
+            {
+                hiddenSince = -1;
+                if (elapsed >= nextRequest)
+                {
+                    // Explorer may show the taskbar again while updating the work area.
+                    if (nextRequest == 0 || !SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0,
+                        SwpHideWindow | SwpNoSize | SwpNoMove | SwpNoZOrder | SwpNoActivate | SwpNoSendChanging | SwpAsyncWindowPos))
+                        ShowWindowAsync(window, 0);
+                    nextRequest = elapsed + 80;
+                }
+            }
+            Thread.Sleep(20);
+        } while (clock.ElapsedMilliseconds < timeout);
+        return false;
     }
 
     private void Start()
@@ -159,6 +211,9 @@ internal sealed class TaskbarGuard : NativeWindow, IDisposable
         if (Screen.AllScreens.Length != 1 || Shell == IntPtr.Zero || !ParentAlive())
             throw new InvalidOperationException("任务栏接管需要可用的单屏 Windows 桌面");
         originalShell = Shell;
+        desktopIcons = FindDesktopIcons();
+        if (desktopIcons == IntPtr.Zero)
+            throw new InvalidOperationException("Windows 桌面图标尚未就绪，请重试");
         uint shellPid;
         DesktopApi.GetWindowThreadProcessId(originalShell, out shellPid);
         shellEventHook = SetWinEventHook(0x8002, 0x8002, IntPtr.Zero, onShow, shellPid, 0, 0); // EVENT_OBJECT_SHOW
@@ -167,18 +222,14 @@ internal sealed class TaskbarGuard : NativeWindow, IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(journal));
         string temporary = journal + ".tmp";
         File.WriteAllLines(temporary, new[] { before.ToString(CultureInfo.InvariantCulture), applied.ToString(CultureInfo.InvariantCulture),
-            IsWindowVisible(originalShell) ? "visible" : "hidden", ReadBinPreference() });
+            IsWindowVisible(originalShell) ? "visible" : "hidden", DesktopIconsVisible(desktopIcons) ? "icons-visible" : "icons-hidden" });
         File.Move(temporary, journal);
-        WriteBinPreference("1");
-        SetState(originalShell, applied);
+        if (!SetVisible(desktopIcons, false, DesktopIconsVisible))
+            throw new InvalidOperationException("Windows 桌面图标未能隐藏，已取消接管");
+        if (before != applied) SetState(originalShell, applied);
         if ((GetState() & AutoHide) == 0) throw new InvalidOperationException("Windows 未确认任务栏自动隐藏");
-        if (!SetVisible(originalShell, false)) throw new InvalidOperationException("Windows 任务栏仍然可见，已取消接管");
-
-        // Explorer can briefly show its taskbar again while applying the new work area.
-        for (int i = 0; i < 5; i++) {
-            Thread.Sleep(55);
-            if (!SetVisible(originalShell, false)) throw new InvalidOperationException("系统任务栏未能保持隐藏");
-        }
+        if (!HideTaskbar(originalShell, StartupHideTimeout, 240))
+            throw new InvalidOperationException("Windows 任务栏仍然可见，已取消接管");
         Program.Write(new { ready = true });
         monitor.Start();
     }
@@ -199,6 +250,29 @@ internal sealed class TaskbarGuard : NativeWindow, IDisposable
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string name);
+    [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr window);
+
+    private static IntPtr FindDesktopIcons()
+    {
+        foreach (string cls in DesktopHosts)
+        {
+            IntPtr host = IntPtr.Zero;
+            while ((host = FindWindowEx(IntPtr.Zero, host, cls, null)) != IntPtr.Zero)
+            {
+                IntPtr view = FindWindowEx(host, IntPtr.Zero, "SHELLDLL_DefView", null);
+                if (view == IntPtr.Zero) continue;
+                IntPtr icons = FindWindowEx(view, IntPtr.Zero, "SysListView32", null);
+                if (icons != IntPtr.Zero) return icons;
+            }
+        }
+        return IntPtr.Zero;
+    }
+
+    private static bool DesktopIconsVisible(IntPtr window)
+    {
+        // Read the list's own WS_VISIBLE style, even while its parent is hidden.
+        return (DesktopApi.GetWindowLong(window, -16) & 0x10000000) != 0;
+    }
 
     private static void WriteBinPreference(string saved)
     {
@@ -209,15 +283,9 @@ internal sealed class TaskbarGuard : NativeWindow, IDisposable
             else key.SetValue(Bin, Int32.Parse(saved, CultureInfo.InvariantCulture), RegistryValueKind.DWord);
             key.Flush();
         }
-        // Refresh the desktop folder view (including WorkerW-hosted desktops).
-        DesktopApi.EnumWindows(delegate(IntPtr window, IntPtr unused) {
-            string cls = DesktopApi.ClassName(window);
-            if (cls != "Progman" && cls != "WorkerW") return true;
-            IntPtr view = FindWindowEx(window, IntPtr.Zero, "SHELLDLL_DefView", null);
-            if (view == IntPtr.Zero) return true;
-            DesktopApi.PostMessage(view, 0x111, new IntPtr(0x7103), IntPtr.Zero);
-            return false;
-        }, IntPtr.Zero);
+        IntPtr icons = FindDesktopIcons();
+        if (icons != IntPtr.Zero)
+            DesktopApi.PostMessage(GetParent(icons), 0x111, new IntPtr(0x7103), IntPtr.Zero);
     }
 
     private bool ParentAlive()
@@ -228,9 +296,15 @@ internal sealed class TaskbarGuard : NativeWindow, IDisposable
 
     private void Check(object sender, EventArgs args)
     {
-        if (!ParentAlive() || Screen.AllScreens.Length != 1 || Shell != originalShell || (GetState() & AutoHide) == 0)
+        if (!ParentAlive() || Screen.AllScreens.Length != 1 || Shell != originalShell ||
+            (GetState() & AutoHide) == 0)
+        {
             Stop();
-        else if (!SetVisible(originalShell, false)) Stop();
+            return;
+        }
+        if (!HideTaskbar(originalShell, RunningHideTimeout)) { Stop(); return; }
+        desktopIcons = FindDesktopIcons();
+        if (desktopIcons != IntPtr.Zero && !SetVisible(desktopIcons, false, DesktopIconsVisible)) Stop();
     }
 
     private void Stop()

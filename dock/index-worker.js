@@ -1,19 +1,39 @@
 const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const path = require("node:path");
+const os = require("node:os");
 const { createHash } = require("node:crypto");
-const { setImmediate: yieldTurn, setTimeout: delay } = require("node:timers/promises");
-const { parentPort, workerData } = require("node:worker_threads");
-const { matchScore } = require("./search-model");
+const { setTimeout: delay } = require("node:timers/promises");
+const { parentPort: threadPort, workerData } = require("node:worker_threads");
+const { createClient } = require("./native");
 
+const parentPort = process.parentPort || threadPort;
+const [directory, executable] = process.parentPort
+  ? process.argv.slice(2)
+  : [workerData.directory, workerData.executable];
+const store = createClient(() => Promise.resolve(executable), "index-store", [], 8000, report);
 const volumes = new Map();
 const ignoredDirectories = new Set(["system volume information", "$recycle.bin"]);
-let newestQuery = 0;
+const cacheKey = directory.toLowerCase();
+const pauseBelow = 512 * 1024 * 1024;
+const resumeAbove = 768 * 1024 * 1024;
+let queuedQuery, querying = false;
 
 function notify() {
-  parentPort.postMessage({ type: "status", drives: [...volumes.values()].map((drive) => ({
-    root: drive.root, state: drive.state, count: drive.files.size,
-  })) });
+  parentPort.postMessage({ type: "status", drives: [...volumes.values()].map(({ root, state, count }) => ({ root, state, count })) });
+}
+
+function report(error) {
+  parentPort.postMessage({ type: "error", message: error.message });
+}
+
+function command(drive, name, params) {
+  return store.request(name, { file: drive.cache, generation: drive.generation, ...params });
+}
+
+function ignored(target) {
+  const key = target.toLowerCase();
+  return key === cacheKey || key.startsWith(cacheKey + path.sep) || ignoredDirectories.has(path.basename(key));
 }
 
 function changed(drive, file) {
@@ -21,8 +41,9 @@ function changed(drive, file) {
   if (!file || drive.pending.size >= 1024) drive.rebuild = true;
   else {
     const target = path.resolve(drive.root, file);
-    if (target === workerData.directory || target.startsWith(workerData.directory + path.sep)) return;
-    if (target.toLowerCase().startsWith(drive.root.toLowerCase())) drive.pending.add(target);
+    const key = target.toLowerCase();
+    if (ignored(target) || !key.startsWith(drive.root.toLowerCase())) return;
+    drive.pending.set(key, target);
   }
   schedule(drive, 350);
 }
@@ -30,11 +51,13 @@ function changed(drive, file) {
 function watch(drive) {
   if (drive.watcher || drive.closed) return;
   try {
-    drive.watcher = fs.watch(drive.root, { recursive: true }, (event, file) => {
+    const watcher = fs.watch(drive.root, { recursive: true }, (event, file) => {
       if (event === "rename" || !file) changed(drive, file);
     });
-    drive.watcher.on("error", () => {
-      drive.watcher.close();
+    drive.watcher = watcher;
+    watcher.on("error", () => {
+      if (drive.watcher !== watcher) return;
+      watcher.close();
       drive.watcher = null;
       drive.rebuild = true;
       schedule(drive, 3000);
@@ -42,71 +65,75 @@ function watch(drive) {
   } catch { /* A disconnected drive is retried on the next scan. */ }
 }
 
-async function walk(root, files, drive) {
-  const stack = [root];
-  let seen = 0;
-  while (stack.length && !drive.closed) {
-    const folder = stack.pop();
-    let dir;
-    try { dir = await fsp.opendir(folder); }
-    catch (error) {
-      if (folder === drive.root) throw error;
-      continue;
-    }
-    try {
-      for await (const item of dir) {
-        if (drive.closed) return;
-        if (item.isSymbolicLink() || ignoredDirectories.has(item.name.toLowerCase())) continue;
-        const full = path.join(folder, item.name);
-        if (full === workerData.directory || full.startsWith(workerData.directory + path.sep)) continue;
-        if (item.isDirectory()) stack.push(full);
-        else if (!item.isFile()) continue;
-        files.set(full.toLowerCase(), { target: full, kind: item.isDirectory() ? "folder" : "file" });
-        if (++seen % 1536 === 0) await yieldTurn();
+async function* walk(folder, drive) {
+  let entries;
+  try { entries = await fsp.opendir(folder); }
+  catch (error) {
+    if (folder === drive.root) throw error;
+    return;
+  }
+
+  try {
+    for await (const item of entries) {
+      if (drive.closed) return;
+      if (item.isSymbolicLink()) continue;
+      const full = path.join(folder, item.name);
+      if (ignored(full)) continue;
+      if (item.isDirectory()) {
+        yield [full.toLowerCase(), full, item.name.toLowerCase(), 1];
+        yield* walk(full, drive);
+      } else if (item.isFile()) {
+        yield [full.toLowerCase(), full, item.name.toLowerCase(), 0];
       }
-    } catch (error) {
-      if (folder === drive.root) throw error;
     }
+  } catch (error) {
+    if (folder === drive.root) throw error;
   }
 }
 
-async function refreshPath(drive, full) {
-  const key = full.toLowerCase();
-  const old = drive.files.get(key);
-  drive.files.delete(key);
-  if (old?.kind === "folder") {
-    const prefix = key + path.sep;
-    for (const candidate of drive.files.keys()) {
-      if (candidate.startsWith(prefix)) drive.files.delete(candidate);
-    }
+async function waitForMemory(drive) {
+  if (os.freemem() >= pauseBelow) return !drive.closed;
+  drive.state = "paused";
+  notify();
+  while (!drive.closed && os.freemem() < resumeAbove) await delay(2000);
+  if (drive.closed) return false;
+  drive.state = "scanning";
+  notify();
+  return true;
+}
+
+async function scan(drive, folder, includeFolder = false) {
+  const rows = includeFolder ? [[folder.toLowerCase(), folder, path.basename(folder).toLowerCase(), 1]] : [];
+  let characters = includeFolder ? folder.length : 0;
+  let inserted = 0;
+  for await (const item of walk(folder, drive)) {
+    rows.push(item);
+    characters += item[1].length;
+    if (rows.length < 256 && characters < 64 * 1024) continue;
+    if (!await waitForMemory(drive)) return inserted;
+    await command(drive, "write", { rows });
+    inserted += rows.length;
+    rows.length = 0;
+    characters = 0;
   }
-  if (ignoredDirectories.has(path.basename(full).toLowerCase())) return;
-  if (full === workerData.directory || full.startsWith(workerData.directory + path.sep)) return;
+  if (rows.length && await waitForMemory(drive)) {
+    await command(drive, "write", { rows });
+    inserted += rows.length;
+  }
+  return inserted;
+}
+
+async function refreshPath(drive, key, full) {
+  drive.count -= await command(drive, "remove", { key });
+  if (drive.closed) return;
   let stat;
   try { stat = await fsp.lstat(full); } catch { return; }
-  if (stat.isSymbolicLink()) return;
-  if (stat.isDirectory()) {
-    drive.files.set(key, { target: full, kind: "folder" });
-    await walk(full, drive.files, drive);
-  } else if (stat.isFile()) {
-    drive.files.set(key, { target: full, kind: "file" });
+  if (drive.closed || stat.isSymbolicLink()) return;
+  if (stat.isDirectory()) drive.count += await scan(drive, full, true);
+  else if (stat.isFile()) {
+    await command(drive, "write", { rows: [[key, full, path.basename(full).toLowerCase(), 0]] });
+    drive.count++;
   }
-}
-
-function saveSoon(drive) {
-  clearTimeout(drive.saveTimer);
-  drive.saveTimer = setTimeout(async () => {
-    if (drive.closed) return;
-    if (drive.saving) { saveSoon(drive); return; }
-    drive.saving = true;
-    try {
-      const snapshot = JSON.stringify([...drive.files.values()]);
-      await fsp.writeFile(drive.cache + ".tmp", snapshot);
-      if (!drive.closed) await fsp.rename(drive.cache + ".tmp", drive.cache);
-      else await fsp.rm(drive.cache + ".tmp", { force: true });
-    } catch { /* The live index remains available if the cache cannot be saved. */ }
-    finally { drive.saving = false; }
-  }, 5000);
 }
 
 function schedule(drive, ms) {
@@ -122,34 +149,44 @@ async function synchronize(drive) {
   drive.busy = true;
   let retry = 0;
   try {
-    watch(drive);
     if (drive.rebuild) {
       drive.rebuild = false;
       drive.pending.clear();
       drive.state = "scanning";
       notify();
-      const next = new Map();
-      await walk(drive.root, next, drive);
+      drive.starting = fsp.access(drive.root).then(() => {
+        if (drive.closed) return;
+        drive.accessible = true;
+        watch(drive);
+      });
+      try { await drive.starting; }
+      finally { drive.starting = null; }
+      if (!await waitForMemory(drive)) return;
+      drive.generation = await command(drive, "new-scan");
       if (drive.closed) return;
-      drive.files = next;
+      await scan(drive, drive.root);
+      if (drive.closed) return;
+      drive.count = await command(drive, "finish");
     }
     const changes = [...drive.pending];
     drive.pending.clear();
-    for (const target of changes) {
+    if (changes.length && !await waitForMemory(drive)) return;
+    for (const [key, target] of changes) {
       if (drive.closed) return;
-      await refreshPath(drive, target);
+      await refreshPath(drive, key, target);
     }
     drive.state = "ready";
-    saveSoon(drive);
     if (!drive.watcher) {
       drive.rebuild = true;
-      retry = 30000;
+      retry = 30_000;
     }
-  } catch {
-    drive.files.clear();
+  } catch (error) {
+    if (!drive.closed && !["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes(error.code)) report(error);
+    drive.count = 0;
+    drive.accessible = false;
     drive.state = "offline";
     drive.rebuild = true;
-    retry = 15000;
+    retry = 15_000;
   } finally {
     drive.busy = false;
     if (!drive.closed) {
@@ -160,66 +197,65 @@ async function synchronize(drive) {
 }
 
 function configure(roots) {
-  newestQuery++;
   for (const [root, drive] of volumes) {
     if (roots.includes(root)) continue;
     drive.closed = true;
     clearTimeout(drive.timer);
-    clearTimeout(drive.saveTimer);
     drive.watcher?.close();
     volumes.delete(root);
-    fsp.rm(drive.cache, { force: true }).catch(() => {});
+    void command(drive, "close").catch(report);
   }
   for (const root of roots) {
     if (volumes.has(root)) continue;
-    const cache = path.join(workerData.directory, createHash("sha256").update(root).digest("hex") + ".json");
-    const drive = { root, cache, files: new Map(), pending: new Set(), rebuild: true, state: "scanning" };
+    const cache = path.join(directory, createHash("sha256").update(root).digest("hex") + ".sqlite3");
+    const drive = { root, cache, pending: new Map(), rebuild: true, state: "scanning", count: 0 };
     volumes.set(root, drive);
-    void start(drive);
+    void synchronize(drive);
   }
   notify();
 }
 
-async function start(drive) {
-  try {
-    await fsp.access(drive.root);
-    const cached = JSON.parse(await fsp.readFile(drive.cache, "utf8"));
-    if (Array.isArray(cached) && !drive.closed) {
-      for (const entry of cached) {
-        if (typeof entry?.target === "string" && ["file", "folder"].includes(entry.kind)) {
-          drive.files.set(entry.target.toLowerCase(), entry);
-        }
-      }
-    }
-  } catch { /* The first scan does not require a cache. */ }
-  await synchronize(drive);
+function results(id, rows) {
+  parentPort.postMessage({ type: "results", id, rows });
 }
 
-async function query(id, request, category) {
-  newestQuery = id;
-  const result = [];
-  let checked = 0;
+async function query({ id, query: request, category }) {
+  const best = [];
   for (const drive of volumes.values()) {
-    for (const item of drive.files.values()) {
-      if (++checked % 10000 === 0) {
-        await delay(0);
-        if (newestQuery !== id) return parentPort.postMessage({ type: "results", id, rows: [] });
-      }
-      if (category !== "all" && item.kind !== category) continue;
-      const score = matchScore(item.target, item.kind, request);
-      if (score < 0) continue;
-      result.push({ ...item, score, source: "塘里本地索引" });
-      if (result.length === 400) {
-        result.sort((a, b) => b.score - a.score);
-        result.length = 160;
-      }
-    }
+    if (queuedQuery) return results(id, []);
+    if (drive.closed || drive.state === "offline" ||
+      (request.root && !drive.root.toLowerCase().startsWith(request.root))) continue;
+    try {
+      if (!drive.accessible) await drive.starting;
+      if (drive.closed || !drive.accessible || queuedQuery) continue;
+      const rows = await command(drive, "query", { terms: request.terms, extension: request.extension, category });
+      if (!drive.closed) best.push(...rows);
+      best.sort((a, b) => b.score - a.score);
+      if (best.length > 160) best.length = 160;
+    } catch (error) { report(error); }
   }
-  result.sort((a, b) => b.score - a.score);
-  parentPort.postMessage({ type: "results", id, rows: result.slice(0, 160) });
+  results(id, queuedQuery ? [] : best);
 }
 
-parentPort.on("message", (message) => {
+async function runQueries() {
+  querying = true;
+  try {
+    while (queuedQuery) {
+      const next = queuedQuery;
+      queuedQuery = null;
+      await query(next);
+    }
+  } finally { querying = false; }
+}
+
+function receive(message) {
   if (message.type === "roots") configure(message.roots);
-  if (message.type === "query") void query(message.id, message.query, message.category);
-});
+  if (message.type === "query") {
+    if (queuedQuery) results(queuedQuery.id, []);
+    queuedQuery = message;
+    if (!querying) void runQueries();
+  }
+}
+
+if (process.parentPort) parentPort.on("message", ({ data }) => receive(data));
+else parentPort.on("message", receive);

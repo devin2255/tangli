@@ -31,31 +31,42 @@ internal static class Program
                 case "repair": return TaskbarGuard.Repair(args[1]);
                 case "taskbar-state": Write(TaskbarGuard.GetState()); return 0;
                 case "preview": WindowPreview.Run(args); return 0;
-                case "focus-clash": Write(DesktopApi.SwitchClash(false)); return 0;
+                case "focus-clash":
+                    if (Console.ReadLine() != "switch") return 1;
+                    Write(DesktopApi.SwitchClash(false, true));
+                    return 0;
+                case "focus-window":
+                    if (Console.ReadLine() != "switch") return 1;
+                    Write(DesktopApi.SwitchWindow(new IntPtr(Int64.Parse(args[1])), UInt32.Parse(args[2]), false, flash: true));
+                    return 0;
+                case "index-store": return IndexStore.Run(RunRequests);
+                case "tray": return RunRequests(ShellTray.Execute);
             }
-
-            string line;
-            while ((line = Console.ReadLine()) != null)
-            {
-                int id = 0;
-                try
-                {
-                    Dictionary<string, object> request = Json.Deserialize<Dictionary<string, object>>(line);
-                    id = Convert.ToInt32(request["id"]);
-                    object value = args[0] == "search"
-                        ? SearchProviders.Execute(request)
-                        : DesktopApi.Execute(request, Convert.ToUInt32(args[1]));
-                    Write(new { id = id, value = value });
-                }
-                catch (Exception ex) { Write(new { id = id, error = ex.Message }); }
-            }
-            return 0;
+            return args[0] == "search" ? RunRequests(SearchProviders.Execute)
+                : RunRequests(delegate(Dictionary<string, object> request) { return DesktopApi.Execute(request, Convert.ToUInt32(args[1])); });
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine(ex.Message);
             return 1;
         }
+    }
+
+    private static int RunRequests(Func<Dictionary<string, object>, object> execute)
+    {
+        string line;
+        while ((line = Console.ReadLine()) != null)
+        {
+            int id = 0;
+            try
+            {
+                var request = Json.Deserialize<Dictionary<string, object>>(line);
+                id = Convert.ToInt32(request["id"]);
+                Write(new { id = id, value = execute(request) });
+            }
+            catch (Exception ex) { Write(new { id = id, error = ex.Message }); }
+        }
+        return 0;
     }
 
     internal static void Write(object value)
@@ -68,6 +79,7 @@ internal static class Program
 internal sealed class WindowInfo
 {
     public string id { get; set; }
+    public uint pid { get; set; }
     public string title { get; set; }
     public string name { get; set; }
     public string path { get; set; }
@@ -100,6 +112,9 @@ internal static class DesktopApi
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct CopyData { public IntPtr Type; public int Size; public IntPtr Bytes; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LastInput { public uint Size, Time; }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct PropertyKey { public Guid Format; public uint Id; }
@@ -137,7 +152,7 @@ internal static class DesktopApi
     [DllImport("user32.dll")] internal static extern bool EnumWindows(WindowCallback callback, IntPtr data);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, WindowCallback callback, IntPtr data);
     [DllImport("user32.dll")] internal static extern bool IsWindow(IntPtr hwnd);
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] internal static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr hwnd);
@@ -145,7 +160,7 @@ internal static class DesktopApi
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr GetLastActivePopup(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
-    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] internal static extern int GetWindowLong(IntPtr hwnd, int index);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder buffer, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder buffer, int max);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern IntPtr FindWindow(string name, string title);
@@ -154,6 +169,7 @@ internal static class DesktopApi
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int command);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LastInput input);
     [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint process);
     [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint thread, uint other, bool attach);
     [DllImport("user32.dll")] private static extern short GetKeyState(int key);
@@ -177,6 +193,7 @@ internal static class DesktopApi
     {
         "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
         "DV2ControlHost", "MultitaskingViewFrame", "DesktopApi.UI.Core.CoreWindow",
+        "NotifyIconOverflowWindow", "TopLevelWindowForOverflowXamlIsland",
     };
 
     internal static object Execute(Dictionary<string, object> request, uint ownPid)
@@ -185,6 +202,10 @@ internal static class DesktopApi
         switch (command)
         {
             case "windows": return Snapshot(ownPid, Convert.ToInt64(request["monitorWindow"]));
+            case "desktop-folders": return new {
+                personal = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                shared = Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
+            };
             case "icon": return DockAppearance.IconFor(request);
             case "backdrop":
                 IntPtr handle = new IntPtr(Convert.ToInt64(request["handle"]));
@@ -193,9 +214,8 @@ internal static class DesktopApi
                 return pid == ownPid && DockAppearance.Backdrop(handle, Convert.ToBoolean(request["enabled"]), Convert.ToBoolean(request["dark"]));
             case "activate":
                 IntPtr target = new IntPtr(Convert.ToInt64(request["handle"]));
-                if (Activate(target, Convert.ToBoolean(request["toggle"]))) return true;
-                if (!IsWindow(target) || !IsWindowVisible(target)) return false;
-                throw new InvalidOperationException("Windows 未能将此窗口切到前台，请重试");
+                uint expectedPid = request.ContainsKey("pid") ? Convert.ToUInt32(request["pid"]) : 0;
+                return SwitchWindow(target, expectedPid, Convert.ToBoolean(request["toggle"]));
             case "switch-clash": return SwitchClash(Convert.ToBoolean(request["toggle"]));
             case "open-app":
                 OpenApp(Convert.ToString(request["appId"]));
@@ -333,7 +353,7 @@ internal static class DesktopApi
             if (appId.Length == 0) appId = ProcessAppId(pid);
             windows.Add(new WindowInfo
             {
-                id = hwnd.ToInt64().ToString(), title = title, name = AppName(image, title), path = image,
+                id = hwnd.ToInt64().ToString(), pid = pid, title = title, name = AppName(image, title), path = image,
                 appId = appId, minimized = IsIconic(hwnd), active = hwnd == foreground || hwnd == foregroundRoot,
             });
             return true;
@@ -366,9 +386,10 @@ internal static class DesktopApi
             && Math.Abs(rect.Right - info.Monitor.Right) <= 2 && Math.Abs(rect.Bottom - info.Monitor.Bottom) <= 2;
     }
 
-    internal static string SwitchClash(bool toggle)
+    internal static string SwitchClash(bool toggle, bool flash = false)
     {
         IntPtr mainWindow = IntPtr.Zero;
+        uint mainPid = 0;
         EnumWindows(delegate(IntPtr window, IntPtr unused) {
             // The tray can hide the real top-level window. Ignore secondary startup error dialogs.
             if (ClassName(window) != "Tauri Window" || Title(window) != "Clash Verge") return true;
@@ -376,26 +397,35 @@ internal static class DesktopApi
             GetWindowThreadProcessId(window, out pid);
             if (!String.Equals(Path.GetFileName(ImagePath(pid)), "clash-verge.exe", StringComparison.OrdinalIgnoreCase)) return true;
             mainWindow = window;
+            mainPid = pid;
             return false;
         }, IntPtr.Zero);
-        if (mainWindow == IntPtr.Zero) return "missing";
-        if (Activate(mainWindow, toggle, true)) return "switched";
-        return IsWindow(mainWindow) ? "blocked" : "missing";
+        return SwitchWindow(mainWindow, mainPid, toggle, true, flash);
     }
 
-    internal static bool Activate(IntPtr hwnd, bool toggle, bool reveal = false)
+    private static bool IsSwitchTarget(IntPtr hwnd, uint pid, bool reveal)
     {
-        if (!IsWindowVisible(hwnd) && !reveal) return false;
+        uint actualPid;
+        return GetWindowThreadProcessId(hwnd, out actualPid) != 0 && (pid == 0 || actualPid == pid)
+            && (reveal || IsWindowVisible(hwnd));
+    }
+
+    internal static string SwitchWindow(IntPtr hwnd, uint pid, bool toggle, bool reveal = false, bool flash = false)
+    {
+        if (!IsSwitchTarget(hwnd, pid, reveal)) return "missing";
         IntPtr foreground = GetForegroundWindow();
         if (toggle && IsWindowVisible(hwnd) && !IsIconic(hwnd) && OwnsForeground(hwnd, foreground))
-            return ShowWindowAsync(hwnd, 6); // SW_MINIMIZE
+        {
+            if (ShowWindowAsync(hwnd, 6)) return "switched"; // SW_MINIMIZE
+            return IsSwitchTarget(hwnd, pid, reveal) ? "blocked" : "missing";
+        }
         if (IsIconic(hwnd)) ShowWindowAsync(hwnd, 9); // SW_RESTORE
         else if (!IsWindowVisible(hwnd)) ShowWindowAsync(hwnd, 5); // SW_SHOW
         if (reveal)
         {
             for (int attempt = 0; attempt < 32 && IsWindow(hwnd) && (!IsWindowVisible(hwnd) || IsIconic(hwnd)); attempt++)
                 Thread.Sleep(25);
-            if (!IsWindowVisible(hwnd)) return false;
+            if (!IsSwitchTarget(hwnd, pid, false)) return IsSwitchTarget(hwnd, pid, true) ? "blocked" : "missing";
         }
         IntPtr target = hwnd;
         if (!IsWindowEnabled(hwnd))
@@ -403,7 +433,11 @@ internal static class DesktopApi
             IntPtr popup = GetLastActivePopup(hwnd);
             if (IsWindowVisible(popup) && IsWindowEnabled(popup) && !IsIconic(popup)) target = popup;
         }
-        if (SetForegroundWindow(target) && WaitForActivation(hwnd, reveal)) return true;
+        // A window can appear active for a few frames and then drop back behind its neighbor.
+        int stableSamples = flash ? 29 : reveal ? 7 : 3;
+        var input = new LastInput { Size = (uint)Marshal.SizeOf(typeof(LastInput)) };
+        GetLastInputInfo(ref input);
+        if (SetForegroundWindow(target) && WaitForActivation(hwnd, stableSamples)) return "switched";
 
         GetKeyState(0);
         uint ignored;
@@ -414,9 +448,17 @@ internal static class DesktopApi
             try { SetForegroundWindow(target); }
             finally { AttachThreadInput(current, previous, false); }
         }
-        if (WaitForActivation(hwnd, reveal)) return true;
-        FlashWindow(hwnd, true);
-        return false;
+        if (WaitForActivation(hwnd, stableSamples)) return "switched";
+        if (!IsSwitchTarget(hwnd, pid, reveal)) return "missing";
+        // Reassert the click once if Windows accepted it briefly. New input takes precedence.
+        var latestInput = input;
+        if (flash && GetLastInputInfo(ref latestInput) && latestInput.Time == input.Time)
+        {
+            if (SetForegroundWindow(target) && WaitForActivation(hwnd, stableSamples)) return "switched";
+            if (!IsSwitchTarget(hwnd, pid, reveal)) return "missing";
+        }
+        if (flash) FlashWindow(hwnd, true);
+        return "blocked";
     }
 
     private static bool OwnsForeground(IntPtr hwnd, IntPtr foreground)
@@ -424,14 +466,16 @@ internal static class DesktopApi
         return foreground == hwnd || GetAncestor(foreground, 3) == hwnd;
     }
 
-    private static bool WaitForActivation(IntPtr hwnd, bool restoringClash)
+    private static bool WaitForActivation(IntPtr hwnd, int needed)
     {
-        // Restoring a window can give it focus briefly during its show animation.
-        int samples = 0, needed = restoringClash ? 7 : 1;
-        for (int attempt = 0; attempt < 18 && IsWindowVisible(hwnd); attempt++)
+        int samples = 0;
+        for (int attempt = 0; attempt < needed + 14 && IsWindowVisible(hwnd); attempt++)
         {
-            samples = !IsIconic(hwnd) && OwnsForeground(hwnd, GetForegroundWindow()) ? samples + 1 : 0;
-            if (samples >= needed) return true;
+            if (!IsIconic(hwnd) && OwnsForeground(hwnd, GetForegroundWindow()))
+            {
+                if (++samples >= needed) return true;
+            }
+            else if (samples != 0 || attempt >= 13) return false;
             Thread.Sleep(25);
         }
         return false;
@@ -467,7 +511,7 @@ internal static class DesktopApi
         finally { Marshal.ReleaseComObject(shell); }
     }
 
-    private static void SendChord(byte modifier, byte key)
+    internal static void SendChord(byte modifier, byte key)
     {
         keybd_event(modifier, 0, 0, UIntPtr.Zero);
         keybd_event(key, 0, 0, UIntPtr.Zero);

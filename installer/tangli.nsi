@@ -131,6 +131,12 @@ Section "Uninstall"
     SetErrorLevel 1
     Abort
   ${EndIf}
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "TangliDesktopPond"
+  ${If} $0 == '"$INSTDIR\塘里.exe" --tangli-login'
+  ${OrIf} $0 == '$INSTDIR\塘里.exe --tangli-login'
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "TangliDesktopPond"
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run" "TangliDesktopPond"
+  ${EndIf}
   Delete "$INSTDIR\tangli-install.marker"
   Delete "$INSTDIR\卸载塘里.exe"
   ReadRegStr $0 HKCU "$RegistryKey" "InstallLocation"

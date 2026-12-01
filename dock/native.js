@@ -6,8 +6,8 @@ const { promisify } = require("node:util");
 const { createInterface } = require("node:readline");
 
 const runFile = promisify(execFile);
-const sources = ["windows.cs", "appearance.cs", "taskbar.cs", "preview.cs", "search.cs"];
-const libraries = ["System.Web.Extensions", "System.Windows.Forms", "System.Drawing", "System.Data", "Microsoft.CSharp"];
+const sources = ["windows.cs", "appearance.cs", "taskbar.cs", "preview.cs", "search.cs", "index-store.cs", "tray.cs"];
+const libraries = ["System.Web.Extensions", "System.Windows.Forms", "System.Drawing", "System.Data", "Microsoft.CSharp", "Accessibility"];
 
 function createNative(directory, log = () => {}) {
   let building;
@@ -19,78 +19,78 @@ function createNative(directory, log = () => {}) {
     return building;
   }
 
-  function client(mode, args = [], timeout = 3000) {
-    let process, opening, stopped = false, sequence = 0;
-    const pending = new Map();
+  return { executable, client: (mode, args, timeout) => createClient(executable, mode, args, timeout, log) };
+}
 
-    function fail(error, child) {
-      if (process !== child) return;
-      process = null;
-      for (const request of pending.values()) {
-        clearTimeout(request.timer);
-        request.reject(error);
-      }
-      pending.clear();
+function createClient(executable, mode, args = [], timeout = 3000, log = () => {}) {
+  let process, opening, stopped = false, sequence = 0;
+  const pending = new Map();
+
+  function fail(error, child) {
+    if (process !== child) return;
+    process = null;
+    for (const request of pending.values()) {
+      clearTimeout(request.timer);
+      request.reject(error);
     }
-
-    async function open() {
-      if (stopped) throw new Error("Windows 助手已退出");
-      if (process) return process;
-      opening ??= executable().then((binary) => {
-        if (stopped) throw new Error("Windows 助手已退出");
-        const child = spawn(binary, [mode, ...args], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-        process = child;
-        const lines = createInterface({ input: child.stdout });
-        lines.on("line", (line) => {
-          let reply;
-          try { reply = JSON.parse(line); }
-          catch (error) { log(error); return; }
-          const request = pending.get(reply.id);
-          if (!request) return;
-          pending.delete(reply.id);
-          clearTimeout(request.timer);
-          if (reply.error) request.reject(new Error(reply.error));
-          else request.resolve(reply.value);
-        });
-        child.stderr.setEncoding("utf8").on("data", (data) => log(new Error(data.trim())));
-        child.stdin.on("error", (error) => fail(error, child));
-        child.on("error", (error) => fail(error, child));
-        child.on("exit", () => fail(new Error("Windows 助手已关闭"), child));
-        return child;
-      }).finally(() => { opening = null; });
-      return opening;
-    }
-
-    async function request(command, values = {}) {
-      const child = await open();
-      const id = ++sequence;
-      return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
-          fail(new Error("Windows 助手响应超时"), child);
-          child.kill();
-        }, timeout);
-        pending.set(id, { timer, resolve, reject });
-        child.stdin.write(JSON.stringify({ ...values, id, command }) + "\n", (error) => {
-          if (error) fail(error, child);
-        });
-      });
-    }
-
-    function stop() {
-      stopped = true;
-      const child = process;
-      if (!child) return;
-      fail(new Error("Windows 助手已退出"), child);
-      child.stdin.end();
-      const timer = setTimeout(() => { if (child.exitCode === null) child.kill(); }, 2000);
-      timer.unref();
-      child.once("exit", () => clearTimeout(timer));
-    }
-
-    return { request, stop };
+    pending.clear();
   }
 
-  return { executable, client };
+  async function open() {
+    if (stopped) throw new Error("Windows 助手已退出");
+    if (process) return process;
+    opening ??= executable().then((binary) => {
+      if (stopped) throw new Error("Windows 助手已退出");
+      const child = spawn(binary, [mode, ...args], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+      process = child;
+      const lines = createInterface({ input: child.stdout });
+      lines.on("line", (line) => {
+        let reply;
+        try { reply = JSON.parse(line); }
+        catch (error) { log(error); return; }
+        const request = pending.get(reply.id);
+        if (!request) return;
+        pending.delete(reply.id);
+        clearTimeout(request.timer);
+        if (reply.error) request.reject(new Error(reply.error));
+        else request.resolve(reply.value);
+      });
+      child.stderr.setEncoding("utf8").on("data", (data) => log(new Error(data.trim())));
+      child.stdin.on("error", (error) => fail(error, child));
+      child.on("error", (error) => fail(error, child));
+      child.on("exit", () => fail(new Error("Windows 助手已关闭"), child));
+      return child;
+    }).finally(() => { opening = null; });
+    return opening;
+  }
+
+  async function request(command, values = {}) {
+    const child = await open();
+    const id = ++sequence;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        fail(new Error("Windows 助手响应超时"), child);
+        child.kill();
+      }, timeout);
+      pending.set(id, { timer, resolve, reject });
+      child.stdin.write(JSON.stringify({ ...values, id, command }) + "\n", (error) => {
+        if (error) fail(error, child);
+      });
+    });
+  }
+
+  function stop() {
+    stopped = true;
+    const child = process;
+    if (!child) return;
+    fail(new Error("Windows 助手已退出"), child);
+    child.stdin.end();
+    const timer = setTimeout(() => { if (child.exitCode === null) child.kill(); }, 2000);
+    timer.unref();
+    child.once("exit", () => clearTimeout(timer));
+  }
+
+  return { request, stop };
 }
 
 async function buildNative(directory) {
@@ -110,10 +110,12 @@ async function buildNative(directory) {
     await Promise.all(locations.map((location, index) => fs.writeFile(location, contents[index])));
     const tool = path.win32.join(process.env.SystemRoot || "C:\\Windows", "Microsoft.NET",
       "Framework64", "v4.0.30319", "csc.exe");
+    const automation = ["WindowsBase", "UIAutomationClient", "UIAutomationTypes"].map((name) =>
+      "/reference:" + path.join(path.dirname(tool), "WPF", name + ".dll"));
     try {
       await runFile(tool, [
         "/nologo", "/utf8output", "/codepage:65001", "/optimize+", "/target:exe", "/platform:x64",
-        "/out:" + target, ...libraries.map((name) => "/reference:" + name + ".dll"), ...locations,
+        "/out:" + target, ...libraries.map((name) => "/reference:" + name + ".dll"), ...automation, ...locations,
       ], { windowsHide: true, timeout: 25000 });
     } catch (error) {
       throw new Error("无法编译 Windows 助手：" + (error.stdout || error.stderr || error.message).trim());
@@ -128,4 +130,4 @@ async function buildNative(directory) {
   }
 }
 
-module.exports = { createNative, buildNative };
+module.exports = { createNative, createClient, buildNative };

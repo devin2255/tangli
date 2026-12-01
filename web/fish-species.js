@@ -11,11 +11,16 @@
     { id: "crucian", name: "鲫鱼", detail: "银灰鳞片", defaultCount: 8, image: "fish-crucian.png" },
     { id: "grasscarp", name: "草鱼", detail: "修长青背", defaultCount: 6, image: "fish-grasscarp.png" },
     { id: "ranchu", name: "兰寿金鱼", detail: "红白圆身", defaultCount: 4, image: "fish-ranchu.png" },
-    { id: "guppy", name: "孔雀鱼", detail: "斑斓扇尾", defaultCount: 4, image: "fish-guppy.png" },
-    { id: "betta", name: "斗鱼", detail: "流光长鳍", defaultCount: 4, image: "fish-betta.png" },
+    { id: "guppy", name: "孔雀鱼", detail: "斑斓扇尾", defaultCount: 4, image: "fish-guppy.png", minFitHeight: 0.94 },
+    { id: "betta", name: "斗鱼", detail: "流光长鳍", defaultCount: 4, image: "fish-betta.png", minFitHeight: 0.95 },
   ];
   const maxPerSpecies = 80;
   const maxTotal = 120;
+  const size = Object.freeze({ min: 50, max: 180, normal: 100 });
+
+  function restoreSize(value) {
+    return Number.isInteger(value) && value >= size.min && value <= size.max ? value : size.normal;
+  }
 
   function defaults() {
     return Object.fromEntries(species.map((item) => [item.id, item.defaultCount]));
@@ -79,5 +84,5 @@
     return item ? item.name : "锦鲤";
   }
 
-  return { species, defaults, validate, restore, plan, nameFor, maxPerSpecies, maxTotal };
+  return { species, defaults, validate, restore, plan, nameFor, maxPerSpecies, maxTotal, size, restoreSize };
 });

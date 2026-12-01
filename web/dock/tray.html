@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN" class="tray-page">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; script-src 'self'">
+  <title>后台应用</title>
+  <link rel="stylesheet" href="dock.css">
+</head>
+<body>
+  <main id="tray-panel" class="tray-panel" aria-labelledby="tray-title">
+    <header>
+      <h1 id="tray-title">后台应用</h1>
+      <button id="tray-refresh" type="button" aria-label="刷新后台应用" title="刷新后台应用">↻</button>
+    </header>
+    <div id="tray-items" class="tray-items" aria-label="系统托盘图标"></div>
+    <p id="tray-status" role="status">正在读取后台应用…</p>
+  </main>
+  <script src="tray.js"></script>
+</body>
+</html>

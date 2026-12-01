@@ -67,6 +67,22 @@ internal static class MusicBeatCapture
     private static void Check(int hr) { if (hr < 0) Marshal.ThrowExceptionForHR(hr); }
     private static void Release(object obj) { if (obj != null && Marshal.IsComObject(obj)) Marshal.FinalReleaseComObject(obj); }
 
+    private static string DeviceId(IMMDevice device)
+    {
+        IntPtr pointer;
+        Check(device.GetId(out pointer));
+        try { return Marshal.PtrToStringUni(pointer); }
+        finally { Marshal.FreeCoTaskMem(pointer); }
+    }
+
+    private static bool IsCurrentDevice(IMMDeviceEnumerator enumerator, string id)
+    {
+        IMMDevice current;
+        Check(enumerator.GetDefaultAudioEndpoint(0, 1, out current));
+        try { return String.Equals(id, DeviceId(current), StringComparison.OrdinalIgnoreCase); }
+        finally { Marshal.ReleaseComObject(current); }
+    }
+
     private static double ReadSample(byte[] b, int i, int bits, bool floating)
     {
         if (floating && bits == 32) {
@@ -97,6 +113,7 @@ internal static class MusicBeatCapture
             enumeratorObject = Activator.CreateInstance(enumeratorType);
             var enumerator = (IMMDeviceEnumerator)enumeratorObject;
             Check(enumerator.GetDefaultAudioEndpoint(0, 1, out device)); // eRender, eMultimedia
+            string deviceId = DeviceId(device);
             Guid audioId = typeof(IAudioClient).GUID;
             Check(device.Activate(ref audioId, CLSCTX_ALL, IntPtr.Zero, out audioObject));
             audio = (IAudioClient)audioObject;
@@ -113,29 +130,35 @@ internal static class MusicBeatCapture
             var capture = (IAudioCaptureClient)captureObject;
             Check(audio.Start());
             var clock = Stopwatch.StartNew();
-            long lastOutput = 0, lastParentCheck = 0;
+            long lastOutput = 0, lastDeviceCheck = 0, lastSignalTime = 0;
             double fullSum = 0, lowSum = 0, low = 0;
             int samples = 0, stride = 4, bytesPerSample = format.bitsPerSample / 8;
             double lowAlpha = 1 - Math.Exp(-2 * Math.PI * 160 * stride / format.sampleRate);
             int window = Math.Max(1, (int)format.sampleRate / stride / 20);
+            byte[] bytes = new byte[0];
             while (true) {
-                if (parent != null && clock.ElapsedMilliseconds - lastParentCheck >= 2000) {
-                    if (parent.HasExited) break;
-                    lastParentCheck = clock.ElapsedMilliseconds;
+                if (clock.ElapsedMilliseconds - lastDeviceCheck >= 2000) {
+                    if (parent != null && parent.HasExited) break;
+                    if (!IsCurrentDevice(enumerator, deviceId)) return 2;
+                    lastDeviceCheck = clock.ElapsedMilliseconds;
                 }
                 uint packet;
                 Check(capture.GetNextPacketSize(out packet));
+                bool receivedPackets = packet > 0;
                 while (packet > 0) {
                     IntPtr data; uint frames, flags; ulong devicePosition, qpcPosition;
                     Check(capture.GetBuffer(out data, out frames, out flags, out devicePosition, out qpcPosition));
                     try {
-                        int byteCount = checked((int)frames * format.blockAlign);
-                        var bytes = new byte[byteCount];
-                        if ((flags & SILENT) == 0 && data != IntPtr.Zero) Marshal.Copy(data, bytes, 0, byteCount);
+                        bool hasSamples = (flags & SILENT) == 0 && data != IntPtr.Zero;
+                        if (hasSamples) {
+                            int byteCount = checked((int)frames * format.blockAlign);
+                            if (bytes.Length < byteCount) bytes = new byte[byteCount];
+                            Marshal.Copy(data, bytes, 0, byteCount);
+                        }
                         for (int frame = 0; frame < frames; frame += stride) {
                             int i = frame * format.blockAlign;
-                            double value = ReadSample(bytes, i, format.bitsPerSample, floating);
-                            if (format.channels > 1) {
+                            double value = hasSamples ? ReadSample(bytes, i, format.bitsPerSample, floating) : 0;
+                            if (hasSamples && format.channels > 1) {
                                 double second = ReadSample(bytes, i + bytesPerSample, format.bitsPerSample, floating);
                                 if (Math.Abs(second) > Math.Abs(value)) value = second;
                             }
@@ -144,7 +167,8 @@ internal static class MusicBeatCapture
                             if (samples >= window) {
                                 long sampleTime = (flags & 4) != 0 ? Stopwatch.GetTimestamp() * 1000 / Stopwatch.Frequency :
                                     (long)(qpcPosition / 10000) + (long)frame * 1000 / format.sampleRate;
-                                Console.WriteLine("{0} {1} {2}", sampleTime,
+                                lastSignalTime = Math.Max(lastSignalTime, sampleTime);
+                                Console.WriteLine("{0} {1} {2}", lastSignalTime,
                                     Math.Sqrt(fullSum / samples).ToString("F7", CultureInfo.InvariantCulture),
                                     Math.Sqrt(lowSum / samples).ToString("F7", CultureInfo.InvariantCulture));
                                 fullSum = 0; lowSum = 0; samples = 0; lastOutput = clock.ElapsedMilliseconds;
@@ -154,9 +178,11 @@ internal static class MusicBeatCapture
                     Check(capture.GetNextPacketSize(out packet));
                 }
                 if (clock.ElapsedMilliseconds - lastOutput > 100) {
-                    Console.WriteLine("{0} 0 0", Stopwatch.GetTimestamp() * 1000 / Stopwatch.Frequency); lastOutput = clock.ElapsedMilliseconds;
+                    lastSignalTime = Math.Max(lastSignalTime, Stopwatch.GetTimestamp() * 1000 / Stopwatch.Frequency);
+                    Console.WriteLine("{0} 0 0", lastSignalTime);
+                    lastOutput = clock.ElapsedMilliseconds;
                 }
-                Thread.Sleep(20);
+                Thread.Sleep(receivedPackets ? 20 : 40);
             }
             return 0;
         } catch (Exception error) {
