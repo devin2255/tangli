@@ -6,23 +6,27 @@ const { createInterface } = require("node:readline");
 const { setTimeout: delay } = require("node:timers/promises");
 const { promisify } = require("node:util");
 const { app, BrowserWindow, Menu, clipboard, dialog, globalShortcut, ipcMain, screen, shell } = require("electron");
-const { normalizePin, normalizeSettings, pathKey, dockGeometry, groupWindows, anchoredPanelBounds } = require("./model");
+const { normalizePin, normalizeSettings, pathKey, dockVisibilityMode, dockGeometry, dockPointerZone, groupWindows, anchoredPanelBounds } = require("./model");
 const { createNative } = require("./native");
 const { createSearch } = require("./search");
+const { createUsageTracker } = require("./usage");
 
 const runFile = promisify(execFile);
 const searchKey = "Control+Alt+K";
 const restoreKey = "Control+Alt+Shift+T";
 const clashAppId = "io.github.clash-verge-rev.clash-verge-rev";
+const shellProcesses = new Set(["shellexperiencehost.exe", "shellhost.exe", "startmenuexperiencehost.exe",
+  "searchhost.exe", "searchapp.exe", "textinputhost.exe"]);
 const classicAcrylic = Number(require("node:os").release().split(".")[2]) < 22621;
-const configurable = ["material", "layout", "edge", "displayId", "opacity", "iconSize", "magnify", "autohide", "followPond"];
+const configurable = ["material", "layout", "edge", "displayId", "opacity", "glassTransparency", "iconSize", "magnify", "visibilityMode", "hoverPreview", "showTrayInCoexist", "followPond"];
 const web = path.join(__dirname, "..", "web", "dock");
 const preload = path.join(__dirname, "preload.js");
 
-function createDock({ refreshTray, toggleDesktop, log }) {
+function createDock({ refreshTray, toggleDesktop, updateGlassLayout, log }) {
   const directory = path.join(app.getPath("userData"), "dock");
   const pref = path.join(directory, "preferences.json");
   const journal = path.join(directory, "taskbar-restore.txt");
+  const usage = createUsageTracker(path.join(directory, "usage.json"), log);
   const native = createNative(directory, log);
   const desktop = native.client("desktop", [String(process.pid)]);
   const launcher = native.client("desktop", [String(process.pid)], 12000);
@@ -39,11 +43,13 @@ function createDock({ refreshTray, toggleDesktop, log }) {
   let takeoverCancelled = false, restorePending = false;
   let displayLayout = "", dockDisplayId, retryTakeoverAt = 0;
   let takeoverReady = false, stateRevision = 0, backdropKey = "", backdrop = "fallback", shapeKey = "";
+  let glassLayoutKey = "";
   let iconQueue = Promise.resolve(), refreshIcons, nextIconCheck = 0;
   let desktopToggle;
   let windowSwitch = Promise.resolve();
   let popup, trayService, trayIdle;
-  let poll, edgeTimer, showUntil = 0, pollPending = false, groups = new Map(), snapshot = "", geometry;
+  let shellFlyout;
+  let poll, edgeTimer, showUntil = 0, edgeEnteredAt = null, pollPending = false, groups = new Map(), snapshot = "", geometry;
   let running = [], barSession, fullscreen = false, maximized = false, closing = false, night = false, shortcut = false;
 
   function read() {
@@ -72,6 +78,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
   function state() {
     return {
       revision: ++stateRevision, settings, takeover: takeoverReady, takingOver: !!switching && !takeoverReady, shortcut, night,
+      visibilityMode: dockVisibilityMode(settings, takeoverReady),
       displays: screen.getAllDisplays().map((item) => ({
         id: item.id, name: item.label || `${item.size.width}×${item.size.height}`,
       })),
@@ -110,21 +117,26 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       if (dock !== window) return;
       dock = null;
       closePopup();
+      closePreview();
       barSession = null;
       backdropKey = shapeKey = "";
       backdrop = "fallback";
+      reportGlassLayout(false);
       if (!closing) stopGuard();
     });
     window.webContents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
       if (dock !== window || !barSession || !isMainFrame || isSameDocument) return;
       barSession = null;
+      reportGlassLayout(false);
       closePopup();
+      closePreview();
       window.hide();
       if (guard || switching) stopGuard();
     });
     window.webContents.on("render-process-gone", () => {
       if (dock !== window) return;
       barSession = null;
+      closePreview();
       if (guard || switching) stopGuard();
     });
     load(window, "bar").catch((error) => { if (dock === window) log(error); });
@@ -310,12 +322,21 @@ function createDock({ refreshTray, toggleDesktop, log }) {
         dockDisplayId = target.id;
         fullscreen = maximized = false;
         showUntil = 0;
+        edgeEnteredAt = null;
       }
-      geometry = dockGeometry(target, settings, items.length + unpinned.length);
-      if (JSON.stringify(dock.getBounds()) !== JSON.stringify(geometry.bounds)) dock.setBounds(geometry.bounds);
+      if (geometry?.edge !== settings.edge) edgeEnteredAt = null;
+      const previousBounds = geometry?.bounds;
+      geometry = dockGeometry(target, settings, items.length + unpinned.length, takeoverReady);
+      if (!geometry.showTray && popup?.kind === "tray") closePopup();
+      if (previousBounds && !Object.keys(previousBounds).every((key) => previousBounds[key] === geometry.bounds[key])) closePreview();
+      if (JSON.stringify(dock.getBounds()) !== JSON.stringify(geometry.bounds)) {
+        dock.setBounds(geometry.bounds);
+      }
       updateBackdrop();
       const result = {
-        material: settings.material, opacity: settings.opacity, iconSize: settings.iconSize, magnify: settings.magnify,
+        material: settings.material, opacity: settings.opacity, glassTransparency: settings.glassTransparency,
+        iconSize: settings.iconSize, magnify: settings.magnify,
+        hoverPreview: settings.hoverPreview,
         night: settings.followPond && night, pondColor: settings.followPond, backdrop, classicAcrylic, ...geometry, items, running: unpinned,
       };
       const serialized = JSON.stringify(result);
@@ -327,32 +348,39 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     } catch (error) { log(error); }
   }
 
+  function reportGlassLayout(visible) {
+    const layout = visible && geometry?.liquidRadius && !maximized
+      ? { displayId: dockDisplayId, radius: geometry.liquidRadius, ...geometry.bounds }
+      : null;
+    const key = layout ? JSON.stringify(layout) : "";
+    if (key === glassLayoutKey) return;
+    glassLayoutKey = key;
+    updateGlassLayout(layout);
+  }
+
   function updateVisibility() {
     if (!alive(dock) || !geometry || !barSession?.ready) return;
-    const hideAtRest = settings.autohide || takeoverReady && !geometry.full && maximized;
-    if (fullscreen || !hideAtRest) showUntil = 0;
-    const pointer = screen.getCursorScreenPoint();
-    const { bounds, edge } = geometry;
-    const target = display();
-    const area = takeoverReady ? target.bounds : target.workArea;
-    const horizontal = edge === "bottom";
-    const along = horizontal ? pointer.x - bounds.x : pointer.y - bounds.y;
-    const span = horizontal ? bounds.width : bounds.height;
-    const edgeDistance = horizontal ? area.y + area.height - 1 - pointer.y
-      : edge === "right" ? area.x + area.width - 1 - pointer.x : pointer.x - area.x;
-    const dockDepth = horizontal ? area.y + area.height - bounds.y
-      : edge === "right" ? area.x + area.width - bounds.x : bounds.x + bounds.width - area.x;
-    const edgeHit = along >= 0 && along < span && edgeDistance >= 0 && edgeDistance <= 6;
-    // Bridge the space between the physical screen edge and the original Dock position.
-    const overDockOrGap = along >= -5 && along < span + 5 && edgeDistance >= -2 && edgeDistance <= dockDepth + 4;
+    const mode = dockVisibilityMode(settings, takeoverReady);
+    const hideAtRest = mode === "auto" || (mode === "smart" && maximized);
     const now = Date.now();
-    if (hideAtRest && !fullscreen && (edgeHit || showUntil > now && overDockOrGap)) {
-      showUntil = Math.max(showUntil, now + 520);
+    if (fullscreen || !hideAtRest) {
+      showUntil = 0;
+      edgeEnteredAt = null;
+    } else {
+      const zone = dockPointerZone(display(), geometry, screen.getCursorScreenPoint(), !takeoverReady);
+      edgeEnteredAt = zone === "edge" ? edgeEnteredAt ?? now : null;
+      if ((edgeEnteredAt !== null && now - edgeEnteredAt >= 150) || (showUntil > now && zone)) {
+        showUntil = Math.max(showUntil, now + 720);
+      }
     }
-    if (fullscreen) closePopup();
-    const show = settings.enabled && !fullscreen && (!hideAtRest || showUntil > now || !!preview || !!popup);
+    if (fullscreen) {
+      closePopup();
+      closePreview();
+    }
+    const show = settings.enabled && !fullscreen && (!hideAtRest || showUntil > now || !!preview?.child || !!popup);
     if (show && !dock.isVisible()) dock.showInactive();
     else if (!show && dock.isVisible()) dock.hide();
+    reportGlassLayout(show);
   }
 
   function hwnd() { return alive(dock) ? dock.getNativeWindowHandle().readBigUInt64LE().toString() : "0"; }
@@ -370,6 +398,10 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       fullscreen = result.fullscreen;
       maximized = result.maximized;
       const now = Date.now();
+      const active = result.windows.find((win) => win.active && !win.minimized);
+      const application = active && !shellProcesses.has(path.win32.basename(active.path || "").toLowerCase())
+        && normalizePin(runningTarget({ ...active, name: active.path ? active.name : active.appId }));
+      usage.observe(application && { ...application, exe: active.path }, result.idleMs, now);
       const retryIcons = nextIconCheck < now && [...icons.values()].some((icon) => icon.forDock && icon.retry && icon.retry <= now);
       if (retryIcons) nextIconCheck = now + 3000;
       if (snapshot !== payload || retryIcons) {
@@ -396,6 +428,8 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       edgeTimer ||= setInterval(updateVisibility, 100);
       void pollWindows();
     } else {
+      usage.observe(null);
+      usage.flush();
       restorePending = false;
       stopGuard();
       closePreview();
@@ -563,39 +597,77 @@ function createDock({ refreshTray, toggleDesktop, log }) {
   }
 
   function closePreview() {
-    if (preview && preview.exitCode === null) preview.kill();
+    const child = preview?.child;
     preview = null;
+    if (child?.exitCode === null) child.kill();
   }
 
-  async function activate(id, x, y) {
+  async function showPreview(id, value, hover = false) {
+    if (!alive(dock) || !geometry || fullscreen || !dock.isVisible()) return;
+    if (hover && (!settings.hoverPreview || popup || !groups.get(id)?.windows[1])) return;
+    const bounds = dock.getContentBounds();
+    const anchor = readPopupAnchor(value, bounds);
+    if (!anchor || preview?.id === id) return;
+    closePreview();
+    const session = preview = { id };
+    try {
+      const binary = await native.executable();
+      if (preview !== session) return;
+      const group = groups.get(id);
+      if (!group?.windows[1] || !alive(dock) || !dock.isVisible() || fullscreen || (hover && popup)) {
+        closePreview();
+        return;
+      }
+      const point = { x: bounds.x + anchor.x, y: bounds.y + anchor.y };
+      if (hover) {
+        const cursor = screen.getCursorScreenPoint();
+        if (cursor.x < point.x || cursor.y < point.y ||
+            cursor.x >= point.x + anchor.width || cursor.y >= point.y + anchor.height) {
+          closePreview();
+          return;
+        }
+      }
+      const scale = display().scaleFactor;
+      const origin = screen.dipToScreenPoint({ x: Math.round(point.x), y: Math.round(point.y) });
+      const dockOrigin = screen.dipToScreenPoint({ x: bounds.x, y: bounds.y });
+      const theme = settings.material === "solid" || settings.followPond && night ? "dark"
+        : settings.material === "lotus" ? "lotus" : "light";
+      const target = group.windows.slice(0, 64).map((win) => win.id + ":" + win.pid).join(",");
+      const child = session.child = spawn(binary, ["preview", String(process.pid), target,
+        String(origin.x), String(origin.y), String(Math.round(anchor.width * scale)), String(Math.round(anchor.height * scale)),
+        settings.edge, String(dockOrigin.x), String(dockOrigin.y), String(Math.round(bounds.width * scale)),
+        theme, String(scale), hover ? "hover" : "click"],
+      { detached: true, windowsHide: true, stdio: "ignore" });
+      child.once("error", (error) => {
+        if (preview !== session) return;
+        closePreview();
+        if (hover) log(error); else report(error);
+      });
+      child.once("close", (code) => {
+        if (preview !== session) return;
+        preview = null;
+        if (code && !hover) report(new Error("无法打开窗口选择面板，请重试"));
+        updateVisibility();
+      });
+      updateVisibility();
+    } catch (error) {
+      if (preview !== session) return;
+      closePreview();
+      if (hover) log(error); else throw error;
+    }
+  }
+
+  async function activate(id, anchor) {
     closePopup();
     const group = groups.get(id);
-    if (!group) {
+    if (group?.windows[1]) return showPreview(id, anchor);
+    closePreview();
+    if (!group?.windows.length) {
       const pin = entry(id);
       const clash = clashTarget(pin);
       return clash ? queueWindowSwitch(() => wakeClash(clash)) : open(pin);
     }
-    if (group.windows.length === 1) {
-      return switchWindow(group, group.windows[0], true);
-    }
-    const binary = await native.executable();
-    if (!alive(dock) || !geometry) return;
-    closePreview();
-    const rect = dock.getBounds();
-    const point = screen.dipToScreenPoint({
-      x: rect.x + Math.max(0, Math.min(rect.width, Number(x) || rect.width / 2)),
-      y: rect.y + Math.max(0, Math.min(rect.height, Number(y) || rect.height / 2)),
-    });
-    const instance = spawn(binary, ["preview", String(process.pid), group.windows.slice(0, 64).map((win) => win.id).join(","),
-      String(point.x), String(point.y), geometry.edge], { detached: true, windowsHide: true, stdio: "ignore" });
-    preview = instance;
-    instance.once("error", report);
-    instance.once("close", (code) => {
-      if (preview !== instance) return;
-      preview = null;
-      if (code) report(new Error("无法打开窗口选择面板，请重试"));
-      updateVisibility();
-    });
+    return switchWindow(group, group.windows[0], true);
   }
 
   function report(error) {
@@ -608,8 +680,27 @@ function createDock({ refreshTray, toggleDesktop, log }) {
   function menu(template) {
     if (!alive(dock)) return;
     closePopup();
+    closePreview();
     showUntil = Date.now() + 6000;
     Menu.buildFromTemplate(template).popup({ window: dock, callback: () => { showUntil = Date.now() + 500; } });
+  }
+
+  function openShellFlyout(command) {
+    const flyout = { start: command === "start", openedAt: Date.now() };
+    shellFlyout = flyout;
+    return desktop.request(command).catch((error) => {
+      if (shellFlyout === flyout) shellFlyout = null;
+      throw error;
+    });
+  }
+
+  function dismissSurfaces() {
+    closePopup();
+    closePreview();
+    if (!shellFlyout) return;
+    const { start, openedAt } = shellFlyout;
+    shellFlyout = null;
+    void desktop.request("dismiss-flyout", { start, opening: Date.now() - openedAt < 400 }).catch(log);
   }
 
   function context(id) {
@@ -633,16 +724,22 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     if (entries.length) menu(entries);
   }
 
-  function systemMenu() {
-    menu([
-      { label: "显示桌面", click: () => showDesktop().catch(report) },
-      { label: "快速设置", click: () => desktop.request("quick-settings").catch(report) },
-      { label: "通知中心", click: () => desktop.request("notifications").catch(report) },
-      { label: "Windows 设置", click: () => shell.openExternal("ms-settings:").catch(report) },
-      { type: "separator" },
-      { label: "Dock 设置", click: showSettings },
-      ...(takeoverReady ? [{ label: "恢复 Windows 任务栏", click: restoreTaskbarFromMenu }] : []),
-    ]);
+  function systemAction(action) {
+    const anchor = popup.anchor;
+    closePopup();
+    switch (action) {
+      case "file": return pick("file");
+      case "folder": return pick("folder");
+      case "desktop": return showDesktop();
+      case "input": return shell.openExternal("ms-settings:regionlanguage");
+      case "volume": return togglePopup("volume", anchor, "system");
+      case "network-flyout":
+      case "quick-settings":
+      case "notifications": return openShellFlyout(action);
+      case "windows-settings": return shell.openExternal("ms-settings:");
+      case "dock-settings": return showSettings();
+      case "restore-taskbar": return restoreTaskbarFromMenu();
+    }
   }
 
   function trayClient() {
@@ -652,10 +749,11 @@ function createDock({ refreshTray, toggleDesktop, log }) {
 
   function closePopup() {
     if (!popup) return;
-    const { window, kind } = popup;
+    const { window, kind, audio } = popup;
     popup = null;
     if (alive(window)) window.destroy();
-    send(dock, kind + "-open", false);
+    audio?.stop();
+    send(dock, (kind === "volume" ? "system" : kind) + "-open", false);
     if (kind === "tray" && !closing) {
       clearTimeout(trayIdle);
       trayIdle = setTimeout(() => { trayService?.stop(); trayService = null; }, 15000);
@@ -668,9 +766,9 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     const bounds = dock.getContentBounds();
     const target = display();
     const area = takeoverReady ? target.bounds : target.workArea;
-    const next = panel.kind === "tray"
-      ? anchoredPanelBounds(bounds, panel.anchor, area, settings.edge, 288, 104 + 52 * Math.min(4, Math.ceil(panel.count / 5)))
-      : anchoredPanelBounds(bounds, panel.anchor, area, settings.edge, 420, 362);
+    const [width, height] = panel.kind === "tray" ? [288, 104 + 52 * Math.min(4, Math.ceil(panel.count / 5))]
+      : panel.kind === "volume" ? [314, 122] : panel.kind === "system" ? [238, takeoverReady ? 380 : 345] : [420, 362];
+    const next = anchoredPanelBounds(bounds, panel.anchor, area, settings.edge, width, height);
     const current = panel.window.getBounds();
     if (Object.keys(next).some((key) => next[key] !== current[key])) panel.window.setBounds(next);
   }
@@ -683,23 +781,26 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     return { x, y, width, height };
   }
 
-  async function togglePopup(kind, value) {
-    if (popup?.kind === kind) { closePopup(); return; }
+  async function togglePopup(kind, value, anchorId = kind) {
+    if (popup?.anchorId === anchorId) { closePopup(); return; }
     if (!alive(dock) || !geometry || fullscreen) return;
+    if (kind === "tray" && !geometry.showTray) return;
     const anchor = readPopupAnchor(value, dock.getContentBounds());
     if (!anchor) return;
     closePopup();
     closePreview();
+    const titles = { tray: "后台应用", volume: "音量", apps: "应用", system: "系统入口" };
     const window = new BrowserWindow(windowOptions({
-      title: kind === "tray" ? "塘里 后台应用" : "塘里 应用", parent: dock, frame: false, transparent: true,
+      title: "塘里 " + titles[kind], parent: dock, frame: false, transparent: true,
       resizable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false,
       maximizable: false, minimizable: false, fullscreenable: false,
     }));
-    const panel = popup = { window, kind, anchor, count: 0, ids: new Set(), shortcuts: new Map() };
+    const panel = popup = { window, kind, anchorId, anchor, count: 0, ids: new Set(), shortcuts: new Map() };
+    if (kind === "volume") panel.audio = native.client("volume", [], 3500);
     sizePopup(panel);
     window.on("closed", () => { if (popup === panel) closePopup(); });
     window.on("blur", () => {
-      if (popup !== panel || !alive(dock)) return;
+      if (popup !== panel || !alive(dock) || panel.activating) return;
       const cursor = screen.getCursorScreenPoint();
       const b = dock.getContentBounds();
       const { x, y, width, height } = panel.anchor;
@@ -709,7 +810,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       closePopup();
     });
     window.webContents.on("render-process-gone", () => { if (popup === panel) closePopup(); });
-    send(dock, kind + "-open", true);
+    send(dock, (kind === "volume" ? "system" : kind) + "-open", kind === "apps" ? anchorId : true);
     try {
       await load(window, kind);
       if (popup === panel) window.show();
@@ -733,13 +834,40 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     return { ...value, material: settings.material, night: settings.followPond && night };
   }
 
+  async function volumeState(command, change = {}) {
+    const value = await popup.audio.request(command, change);
+    return { ...value, material: settings.material, night: settings.followPond && night };
+  }
+
+  function setVolume(value) {
+    const { endpoint, level, muted } = value || {};
+    if (typeof endpoint !== "string" || !endpoint || endpoint.length > 512 ||
+      (level === undefined && muted === undefined) ||
+      (level !== undefined && (!Number.isInteger(level) || level < 0 || level > 100)) ||
+      (muted !== undefined && typeof muted !== "boolean")) throw new Error("音量设置无效");
+    return volumeState("set", { endpoint, level, muted });
+  }
+
   async function trayAction(id, context, x, y) {
     const panel = popup;
     if (!panel?.ids.has(id) || !Number.isFinite(x) || !Number.isFinite(y)) return;
     const b = panel.window.getContentBounds();
     const point = screen.dipToScreenPoint({ x: Math.round(b.x + Math.max(0, Math.min(x, b.width))),
       y: Math.round(b.y + Math.max(0, Math.min(y, b.height))) });
-    await trayClient().request(context === true ? "tray-context" : "tray-invoke", { entryId: id, ...point });
+    const request = { entryId: id, ...point };
+    if (context === true) await trayClient().request("tray-context", request);
+    else {
+      const binary = await native.executable();
+      if (popup !== panel || closing) return;
+      // Start from the clicked Electron panel so the helper can activate a window.
+      const run = runFile(binary, ["tray"], { windowsHide: true, timeout: 6500 });
+      run.child.stdin.on("error", log);
+      run.child.stdin.end(JSON.stringify({ id: 1, command: "tray-invoke", ...request }) + "\n");
+      const { stdout } = await run;
+      const reply = JSON.parse(stdout);
+      if (reply.error) throw new Error(reply.error);
+      void pollWindows();
+    }
     if (popup === panel) closePopup();
   }
 
@@ -766,23 +894,58 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     return lists.some((result) => result.status === "rejected" && result.reason.code !== "ENOENT");
   }
 
+  function commonApps(panel) {
+    panel.frequent ??= usage.frequent();
+    const byAppKey = new Map();
+    for (const pin of settings.pins) {
+      const key = pinAppKey(pin);
+      if (key && !byAppKey.has(key)) byAppKey.set(key, pin);
+      const alias = appPaths.get(key);
+      if (alias && !byAppKey.has(alias)) byAppKey.set(alias, pin);
+    }
+    const targets = new Map();
+    const frequent = new Set();
+    for (const app of panel.frequent) {
+      const key = pinAppKey(app);
+      const alias = app.exe && "exe:" + pathKey(app.exe);
+      const target = byAppKey.get(key) || byAppKey.get(alias) || app;
+      targets.set(target.id, target);
+      frequent.add(target.id);
+    }
+    for (const pin of settings.pins) if (!targets.has(pin.id)) targets.set(pin.id, pin);
+    panel.common = targets;
+    return [...targets.values()].map((target) => ({ ...target, frequent: frequent.has(target.id) }));
+  }
+
   async function appsSnapshot(tab) {
     const panel = popup;
+    const overflow = panel.anchorId === "overflow";
     let partial = false;
-    if (tab === "desktop") {
+    if (tab === "desktop" && !overflow) {
       panel.reading ??= readDesktopShortcuts(panel).finally(() => { panel.reading = null; });
       partial = await panel.reading;
     }
-    const entries = tab === "desktop" ? [...panel.shortcuts.values()] : settings.pins;
     const pinned = new Set(settings.pins.map((pin) => pin.id));
+    const entries = overflow ? [...settings.pins, ...[...groups.values()].filter((group) => !pinned.has(group.id))]
+      : tab === "desktop" ? [...panel.shortcuts.values()] : commonApps(panel);
     return {
-      entries: entries.map(({ id, name, source }) => ({ id, name, source, pinned: pinned.has(id) })),
-      partial, material: settings.material, night: settings.followPond && night,
+      entries: entries.map(({ id, name, source, frequent }) => ({
+        id, name, source, frequent, pinned: pinned.has(id),
+        windows: overflow ? groups.get(id)?.windows.slice(0, 64).map(({ id, title }) => ({ id, title })) || [] : undefined,
+      })),
+      overflow, partial, material: settings.material, night: settings.followPond && night,
     };
   }
 
   function appsEntry(panel, tab, id) {
-    return tab === "desktop" ? panel.shortcuts.get(id) : entry(id);
+    if (panel.anchorId === "overflow") return entry(id) || groups.get(id);
+    return tab === "desktop" ? panel.shortcuts.get(id) : entry(id) || panel.common?.get(id);
+  }
+
+  function appsGroup(panel, tab, target) {
+    const group = groups.get(target.id);
+    if (group || tab !== "common" || panel.anchorId === "overflow") return group;
+    return groups.get(pinAppKey(target)) || (target.exe && groups.get("exe:" + pathKey(target.exe)));
   }
 
   async function appsIcons(tab, ids) {
@@ -791,21 +954,28 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     return Promise.all(ids.slice(0, 20).map(async (id) => {
       const target = appsEntry(panel, tab, id);
       if (!target) return { id, icon: "" };
-      const record = getIcon(target, groups.get(id), false);
+      const record = getIcon(target, appsGroup(panel, tab, target), false);
       if (!record.url) await record.ready;
       return { id, icon: record.url };
     }));
   }
 
-  async function appsAction(tab, id, action) {
+  async function appsAction(tab, id, action, windowId) {
     const panel = popup;
     const target = appsEntry(panel, tab, id);
     if (!target) throw new Error("这个入口已移除，请重新选择");
-    if (action === "pin" && tab === "desktop") return addPins([target]);
-    if (action !== "open") return;
-    const group = tab === "common" ? groups.get(id) : null;
-    const existing = group?.windows.find((win) => win.active) || group?.windows[0];
-    if (existing) await switchWindow(group, existing, false);
+    const overflow = panel.anchorId === "overflow";
+    if (action === "pin" && !overflow && (tab === "desktop" || panel.common?.has(id))) return addPins([target]);
+    if (action !== "open" && !(action === "window" && overflow)) return;
+    const group = (tab === "common" || overflow) ? appsGroup(panel, tab, target) : null;
+    const existing = action === "window" ? group?.windows.find((win) => win.id === windowId)
+      : group?.windows.find((win) => win.active) || group?.windows[0];
+    if (action === "window" && !existing) throw new Error("这个窗口已关闭，请重新选择");
+    if (existing) {
+      panel.activating = true;
+      try { await switchWindow(group, existing, false); }
+      finally { panel.activating = false; }
+    }
     else {
       const clash = tab === "common" && clashTarget(target);
       if (clash) await queueWindowSwitch(() => wakeClash(clash));
@@ -953,7 +1123,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
   function shape(rects, anchor) {
     if (!alive(dock) || !Array.isArray(rects)) return;
     const { width, height } = dock.getBounds();
-    const nextAnchor = popup && popup.kind === anchor?.kind && readPopupAnchor(anchor.rect, { width, height });
+    const nextAnchor = popup && popup.anchorId === anchor?.kind && readPopupAnchor(anchor.rect, { width, height });
     if (nextAnchor) {
       popup.anchor = nextAnchor;
       sizePopup(popup);
@@ -968,9 +1138,11 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     }) : [];
     let region = clipped;
     const lotus = settings.material === "lotus";
-    if (!geometry?.full && (lotus || settings.material === "frosted")) {
+    const liquidRadius = geometry?.liquidRadius || 0;
+    if (liquidRadius || (!geometry?.full && (lotus || settings.material === "frosted"))) {
       const maxRadius = Math.floor(Math.min(width, height) / 2);
-      const r = lotus ? maxRadius : Math.min(classicAcrylic && backdrop === "native" ? 4 : 15, maxRadius);
+      const radius = liquidRadius || (lotus ? maxRadius : classicAcrylic && backdrop === "native" ? 4 : 15);
+      const r = Math.min(radius, maxRadius);
       if (height > 2 * r) region = [{ x: 0, y: r, width, height: height - 2 * r }];
       for (let y = 0; y < r; y++) {
         const x = Math.round(r - Math.sqrt(r * r - (r - y - .5) ** 2));
@@ -1011,6 +1183,11 @@ function createDock({ refreshTray, toggleDesktop, log }) {
       const next = { ...settings };
       for (const key of configurable) if (Object.hasOwn(values, key)) next[key] = values[key];
       save(next);
+      closePreview();
+      if (Object.hasOwn(values, "visibilityMode")) {
+        showUntil = 0;
+        edgeEnteredAt = null;
+      }
       notify();
       return state();
     });
@@ -1030,7 +1207,15 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     handle("tray-snapshot", popupOwner("tray"), traySnapshot);
     handle("tray-action", popupOwner("tray"), trayAction);
     handle("tray-hide", popupOwner("tray"), closePopup);
-    handle("apps-toggle", () => [dock], (anchor) => togglePopup("apps", anchor));
+    handle("system-state", popupOwner("system"), () => ({ takeover: takeoverReady, material: settings.material, night: settings.followPond && night }));
+    handle("system-action", popupOwner("system"), async (action) => {
+      try { await systemAction(action); } catch (error) { report(error); }
+    });
+    handle("system-hide", popupOwner("system"), closePopup);
+    handle("volume-get", popupOwner("volume"), () => volumeState("get"));
+    handle("volume-set", popupOwner("volume"), setVolume);
+    handle("volume-hide", popupOwner("volume"), closePopup);
+    handle("apps-toggle", () => [dock], (anchor, overflow) => togglePopup("apps", anchor, overflow === true ? "overflow" : "apps"));
     handle("apps-snapshot", popupOwner("apps"), appsSnapshot);
     handle("apps-icons", popupOwner("apps"), appsIcons);
     handle("apps-action", popupOwner("apps"), appsAction);
@@ -1040,13 +1225,19 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     handle("reorder", () => [dock], reorder);
     handle("shape", () => [dock], shape);
     handle("item", () => [dock], activate);
+    handle("preview", () => [dock], (id, anchor) => showPreview(id, anchor, true));
     handle("context", () => [dock], context);
-    handle("command", () => [dock], (command) => {
+    handle("command", () => [dock], (command, anchor) => {
+      if (command === "dismiss") return dismissSurfaces();
+      closePreview();
       if (command === "search") return showSearch();
-      if (command === "system") return systemMenu();
+      if (command === "system") return togglePopup("system", anchor);
       if (command === "desktop") return showDesktop();
       if (command === "settings") return showSettings();
-      if (command === "start") return desktop.request("start");
+      if (command === "start") {
+        closePopup();
+        return openShellFlyout("start");
+      }
     });
     handle("query", () => [searchWindow], (text, type) => search.query(text, ["file", "folder", "app"].includes(type) ? type : "all"));
     handle("search-action", () => [searchWindow], searchAction);
@@ -1095,6 +1286,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
 
   function shutdown() {
     closing = true;
+    usage.flush();
     closePopup();
     clearTimeout(trayIdle);
     trayService?.stop();
@@ -1117,7 +1309,7 @@ function createDock({ refreshTray, toggleDesktop, log }) {
     if (night !== next) { night = next; renderDock(); }
   }
 
-  return { start, shutdown, state, setEnabled, showSettings, showSearch, restoreTaskbar, restoreSavedTakeover, updateHour, report };
+  return { start, shutdown, state, setEnabled, showSettings, showSearch, restoreTaskbar, restoreSavedTakeover, updateHour, dismissSurfaces, report };
 }
 
 module.exports = { createDock };

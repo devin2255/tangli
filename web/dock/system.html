@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN" class="system-page">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <title>塘里 系统入口</title>
+  <link rel="stylesheet" href="dock.css">
+</head>
+<body>
+  <nav id="system-panel" class="system-panel" aria-label="系统入口与 Dock 设置">
+    <details>
+      <summary>固定到 Dock…</summary>
+      <button type="button" data-action="file">添加应用或文件</button>
+      <button type="button" data-action="folder">添加文件夹</button>
+    </details>
+    <button type="button" data-action="desktop">显示桌面</button>
+    <hr>
+    <button type="button" data-action="input">输入法设置</button>
+    <button type="button" data-action="volume">音量</button>
+    <button type="button" data-action="network-flyout">网络</button>
+    <button type="button" data-action="quick-settings">快速设置</button>
+    <button type="button" data-action="notifications">通知中心</button>
+    <button type="button" data-action="windows-settings">Windows 设置</button>
+    <hr>
+    <button type="button" data-action="dock-settings">Dock 设置</button>
+    <button type="button" data-action="restore-taskbar" hidden>恢复 Windows 任务栏</button>
+  </nav>
+  <script src="system.js"></script>
+</body>
+</html>

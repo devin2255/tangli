@@ -16,23 +16,37 @@
     <section class="pane" aria-labelledby="appearance-title">
       <h2 id="appearance-title">外观</h2>
       <div class="material-grid" aria-label="底板材质">
-        <button type="button" data-material="frosted" aria-pressed="false"><span class="sample"><i></i><i></i><i></i></span>磨砂玻璃</button>
-        <button type="button" data-material="transparent" aria-pressed="false"><span class="sample"><i></i><i></i><i></i></span>纯透明</button>
-        <button type="button" data-material="solid" aria-pressed="false"><span class="sample"><i></i><i></i><i></i></span>深色实底</button>
         <button type="button" data-material="lotus" aria-pressed="false"><span class="sample" aria-hidden="true"><i></i><i></i><i></i></span>荷叶</button>
+        <button type="button" data-material="frosted" aria-pressed="false"><span class="sample"><i></i><i></i><i></i></span>磨砂玻璃</button>
+        <button type="button" data-material="liquid" aria-pressed="false" title="鱼塘铺到桌面时，可看到玻璃边缘的折射"><span class="sample" aria-hidden="true"><i></i><i></i><i></i></span>液态玻璃</button>
+        <button type="button" data-material="solid" aria-pressed="false"><span class="sample"><i></i><i></i><i></i></span>深色实底</button>
+        <button type="button" data-material="transparent" aria-pressed="false"><span class="sample"><i></i><i></i><i></i></span>纯透明</button>
       </div>
+      <p id="liquid-glass-help" hidden>按 F11 把鱼塘铺到桌面，即可看到玻璃边缘折射鱼塘画面。</p>
       <div class="setting-columns">
         <label>形态<select id="layout"><option value="floating">居中悬浮</option><option value="full">贴边全宽</option></select></label>
         <label>停靠边缘<select id="edge"><option value="bottom">底部</option><option value="left">左侧</option><option value="right">右侧</option></select></label>
         <label>显示器<select id="displayId"></select></label>
         <label>图标大小 <output id="size-readout"></output><input type="range" id="iconSize" min="28" max="56"></label>
-        <label>底板不透明度 <output id="opacity-readout"></output><input type="range" id="opacity" min="35" max="100"></label>
+        <label><span id="opacity-label">玻璃透明度</span> <output id="opacity-readout" for="opacity"></output><input type="range" id="opacity" min="0" max="100" aria-labelledby="opacity-label"></label>
       </div>
       <div class="options">
         <label><input type="checkbox" id="magnify"> 悬停放大</label>
-        <label><input type="checkbox" id="autohide"> 自动隐藏</label>
         <label><input type="checkbox" id="followPond"> 跟随池塘时段</label>
       </div>
+    </section>
+    <section class="pane" aria-labelledby="behavior-title">
+      <h2 id="behavior-title">显示与窗口</h2>
+      <div class="visibility-options" role="group" aria-label="Dock 显示方式">
+        <label><input type="radio" name="visibilityMode" value="always"><span><strong>常驻</strong><small>日常保持可见</small></span></label>
+        <label><input type="radio" name="visibilityMode" value="auto"><span><strong>自动隐藏</strong><small>靠近屏幕边缘唤出</small></span></label>
+        <label><input type="radio" name="visibilityMode" value="smart"><span><strong>智能隐藏</strong><small>最大化时收起，靠边唤出</small></span></label>
+      </div>
+      <div class="options preview-options">
+        <label><input type="checkbox" id="hoverPreview"> 悬停预览应用的多个窗口</label>
+        <label><input type="checkbox" id="showTrayInCoexist"> 与 Windows 任务栏共存时显示后台应用</label>
+      </div>
+      <p>全屏视频和游戏时暂停显示 Dock。</p>
     </section>
     <section class="pane" aria-labelledby="pins-title">
       <h2 id="pins-title">固定到 Dock</h2>

@@ -26,6 +26,12 @@ button { cursor: pointer; }
   touch-action: none;
 }
 
+#dock-glass {
+  position: fixed;
+  z-index: 0;
+  pointer-events: none;
+}
+
 #tint {
   position: fixed;
   inset: 0;

@@ -37,6 +37,8 @@ ipcRenderer.on("wallpaper:track-controls", (_event, enabled) => {
 contextBridge.exposeInMainWorld("wallpaper", {
   toggle: () => ipcRenderer.invoke("wallpaper:toggle"),
   state: () => ipcRenderer.invoke("wallpaper:state"),
+  dockGlass: () => ipcRenderer.invoke("wallpaper:dock-glass"),
+  onDockGlass: (cb) => ipcRenderer.on("wallpaper:dock-glass", (_event, value) => cb(value)),
   onNotice: (cb) => ipcRenderer.on("wallpaper:notice", (_event, message) => cb(message)),
   onChange: (cb) => {
     ipcRenderer.on("wallpaper-state", (_event, on) => cb(!!on));

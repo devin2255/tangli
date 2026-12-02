@@ -4484,6 +4484,7 @@
     updateLeaves(dt, t);
     updateBoss(musicPlaying ? musicDt : dt, bossFormation);
     drawScene(t, dt);
+    window.PondDockGlass?.draw(canvas, W, H, ts, governor.profile.id);
     const overBoss = mouse.inside && performers.some((p) => p.actor.hover(mouse.x, mouse.y));
     canvas.style.cursor = overBoss ? "pointer" : "";
     const picked = fishInfoVisible && mouse.inside && !overBoss ? pickFish(mouse.x, mouse.y) : null;

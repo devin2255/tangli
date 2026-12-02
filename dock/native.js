@@ -6,7 +6,7 @@ const { promisify } = require("node:util");
 const { createInterface } = require("node:readline");
 
 const runFile = promisify(execFile);
-const sources = ["windows.cs", "appearance.cs", "taskbar.cs", "preview.cs", "search.cs", "index-store.cs", "tray.cs"];
+const sources = ["windows.cs", "appearance.cs", "taskbar.cs", "preview.cs", "search.cs", "index-store.cs", "tray.cs", "volume.cs"];
 const libraries = ["System.Web.Extensions", "System.Windows.Forms", "System.Drawing", "System.Data", "Microsoft.CSharp", "Accessibility"];
 
 function createNative(directory, log = () => {}) {

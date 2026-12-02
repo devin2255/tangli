@@ -2,12 +2,17 @@
   const api = window.tangliDock;
   const bar = document.getElementById("bar");
   const items = document.getElementById("items");
+  const strip = document.getElementById("app-strip");
+  const start = document.getElementById("start");
+  const tray = document.getElementById("tray");
+  const system = document.getElementById("system");
+  const overflow = document.getElementById("overflow");
   const message = document.getElementById("bar-status");
   const tiles = new Map();
   const divider = document.createElement("div");
   divider.className = "bar-divider";
   divider.setAttribute("role", "separator");
-  let state, pending, dragging, scheduled, timer;
+  let state, pending, dragging, scheduled, timer, hoverTimer;
   let statusText = "";
 
   function status(text) {
@@ -24,11 +29,31 @@
       status(String(error.message).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, "")));
   }
 
+  function tileAnchor(button) {
+    const rect = button.getBoundingClientRect();
+    const viewport = items.getBoundingClientRect();
+    const x = Math.max(rect.left, viewport.left), y = Math.max(rect.top, viewport.top);
+    return { x, y, width: Math.min(rect.right, viewport.right) - x, height: Math.min(rect.bottom, viewport.bottom) - y };
+  }
+
+  function updateOverflow() {
+    const first = items.firstElementChild;
+    const last = items.lastElementChild;
+    if (!first || !last) { overflow.hidden = true; return; }
+    const vertical = state.vertical;
+    const extra = overflow.hidden ? 0 : (vertical ? overflow.offsetHeight : overflow.offsetWidth) + 4;
+    const space = (vertical ? items.clientHeight : items.clientWidth) + extra;
+    const length = vertical ? last.offsetTop + last.offsetHeight - first.offsetTop
+      : last.offsetLeft + last.offsetWidth - first.offsetLeft;
+    overflow.hidden = length + (state.magnify ? 24 : 0) <= space + 1;
+  }
+
   function reportShape() {
     if (scheduled) return;
     scheduled = requestAnimationFrame(() => {
       scheduled = 0;
       if (!state) return;
+      updateOverflow();
       const viewport = items.getBoundingClientRect();
       const magnifiedShape = state.material === "transparent" && state.magnify;
       const hoverScale = magnifiedShape ? Number(getComputedStyle(bar).getPropertyValue("--hover-scale")) : 1;
@@ -59,7 +84,7 @@
         const r = message.getBoundingClientRect();
         rects.push({ x: r.x, y: r.y, width: r.width, height: r.height });
       }
-      const popup = bar.querySelector("button[aria-expanded='true']");
+      const popup = bar.querySelector("button[aria-expanded='true']:not([hidden])");
       api.shape(rects.filter((rect) => rect.width > 0 && rect.height > 0),
         popup && { kind: popup.id, rect: popup.getBoundingClientRect().toJSON() }).catch(() => {});
     });
@@ -81,14 +106,25 @@
     count.setAttribute("aria-hidden", "true");
     button.append(image, fallback, count);
     button.addEventListener("click", () => {
-      const r = button.getBoundingClientRect();
-      action(api.item(item.id, r.x + r.width / 2, r.y + r.height / 2));
+      clearTimeout(hoverTimer);
+      action(api.item(item.id, tileAnchor(button)));
     });
+    button.addEventListener("pointerenter", (event) => {
+      clearTimeout(hoverTimer);
+      if (event.pointerType !== "mouse" || dragging || !state?.hoverPreview || count.hidden) return;
+      hoverTimer = setTimeout(() => {
+        if (button.isConnected && button.matches(":hover") && !count.hidden && !dragging && state.hoverPreview)
+          void api.preview(item.id, tileAnchor(button)).catch(() => {});
+      }, 350);
+    });
+    button.addEventListener("pointerleave", () => clearTimeout(hoverTimer));
     button.addEventListener("contextmenu", (event) => {
       event.preventDefault();
+      clearTimeout(hoverTimer);
       action(api.context(item.id));
     });
     button.addEventListener("dragstart", (event) => {
+      clearTimeout(hoverTimer);
       dragging = item.id;
       event.dataTransfer.setData("application/x-tangli-dock-item", item.id);
       event.dataTransfer.effectAllowed = "move";
@@ -128,13 +164,19 @@
     bar.dataset.full = String(value.full);
     bar.dataset.edge = value.edge;
     bar.dataset.magnify = String(value.magnify);
+    bar.dataset.ornaments = String(value.ornamentSpace);
     bar.dataset.scene = value.pondColor ? value.night ? "night" : "day" : "neutral";
     bar.style.setProperty("--tile-size", (value.iconSize + 8) + "px");
     bar.style.setProperty("--glass-opacity", value.opacity / 100);
+    bar.style.setProperty("--glass-transparency", value.glassTransparency / 100);
+    bar.style.setProperty("--liquid-radius", value.liquidRadius + "px");
+    start.hidden = !value.showStart;
+    tray.hidden = !value.showTray;
     const { scrollLeft, scrollTop } = items;
     const content = value.items.map(updateTile);
     if (value.items.length && value.running.length) content.push(divider);
     content.push(...value.running.map(updateTile));
+    strip.hidden = !content.length;
     const keep = new Set(content);
     for (const [id, view] of tiles) {
       if (keep.has(view.button)) continue;
@@ -168,26 +210,33 @@
     event.preventDefault();
     items.scrollLeft += event.deltaY || event.deltaX;
   }, { passive: false });
-  items.addEventListener("scroll", reportShape);
+  items.addEventListener("scroll", () => { clearTimeout(hoverTimer); reportShape(); });
   for (const type of ["pointerover", "pointerout", "focusin", "focusout"]) {
     items.addEventListener(type, () => {
       if (state?.material === "transparent" && state.magnify) reportShape();
     });
   }
   bar.addEventListener("contextmenu", (event) => {
-    if (!event.target.closest(".item")) { event.preventDefault(); action(api.command("system")); }
+    if (!event.target.closest(".item")) { event.preventDefault(); openSystemMenu(); }
   });
-  document.getElementById("start").onclick = () => action(api.command("start"));
+  bar.addEventListener("pointerdown", (event) => {
+    if (!event.target.closest("button")) action(api.command("dismiss"));
+  });
+  start.onclick = () => action(api.command("start"));
   document.getElementById("search").onclick = () => action(api.command("search"));
-  for (const [id, toggle, onOpen] of [["apps", api.toggleApps, api.onAppsOpen], ["tray", api.toggleTray, api.onTrayOpen]]) {
-    const button = document.getElementById(id);
-    button.onclick = () => action(toggle(button.getBoundingClientRect().toJSON()));
-    onOpen((open) => { button.setAttribute("aria-expanded", String(open)); reportShape(); });
+  const apps = document.getElementById("apps");
+  for (const button of [apps, overflow]) {
+    button.onclick = () => action(api.toggleApps(button.getBoundingClientRect().toJSON(), button === overflow));
   }
-  document.getElementById("system").onclick = () => action(api.command("system"));
-  const add = document.getElementById("add");
-  add.onclick = () => action(api.choose("file"));
-  add.oncontextmenu = (event) => { event.preventDefault(); event.stopPropagation(); action(api.choose("folder")); };
+  api.onAppsOpen((anchor) => {
+    for (const button of [apps, overflow]) button.setAttribute("aria-expanded", String(anchor === button.id));
+    reportShape();
+  });
+  tray.onclick = () => action(api.toggleTray(tray.getBoundingClientRect().toJSON()));
+  api.onTrayOpen((open) => { tray.setAttribute("aria-expanded", String(open)); reportShape(); });
+  function openSystemMenu() { action(api.command("system", system.getBoundingClientRect().toJSON())); }
+  system.onclick = openSystemMenu;
+  api.onSystemOpen((open) => { system.setAttribute("aria-expanded", String(open)); reportShape(); });
   window.addEventListener("resize", reportShape);
   api.onError(status);
   api.onBar(render);

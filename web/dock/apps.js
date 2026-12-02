@@ -2,12 +2,19 @@
   const api = window.tangliDock;
   const panel = document.getElementById("apps-panel");
   const content = document.getElementById("apps-content");
+  const list = document.getElementById("apps-list");
   const items = document.getElementById("apps-items");
+  const runningItems = document.getElementById("apps-running");
+  const chooser = document.getElementById("apps-chooser");
+  const windowName = document.getElementById("apps-window-name");
+  const windows = document.getElementById("apps-windows");
+  const back = document.getElementById("apps-back");
   const status = document.getElementById("apps-status");
   const tabs = { common: document.getElementById("apps-common"), desktop: document.getElementById("apps-desktop") };
   const views = new Map();
   const pendingIcons = new Set();
   let tab = "common", reading, loadingIcons = false, acting = false, problem = "", rendered = "";
+  let selected;
 
   const visibleTiles = new IntersectionObserver((entries) => {
     for (const { target, isIntersecting } of entries) {
@@ -44,15 +51,41 @@
     return String(error.message).replace(/^Error invoking remote method '[^']+': Error: /, "");
   }
 
-  async function useEntry(id, action) {
+  async function useEntry(id, action, windowId) {
     if (acting) return;
     acting = true;
     problem = "";
     try {
-      await api.appsAction(tab, id, action);
+      await api.appsAction(tab, id, action, windowId);
       if (action === "pin") await refresh();
     } catch (error) { status.textContent = problem = errorMessage(error); }
     finally { acting = false; }
+  }
+
+  function showWindows(entry) {
+    const focused = document.activeElement?.dataset.windowId;
+    selected = entry.id;
+    windowName.textContent = entry.name;
+    windows.replaceChildren(...entry.windows.map((win) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.windowId = win.id;
+      button.textContent = win.title;
+      button.title = win.title;
+      button.onclick = () => void useEntry(entry.id, "window", win.id);
+      return button;
+    }));
+    list.hidden = true;
+    chooser.hidden = false;
+    if (focused) [...windows.children].find((button) => button.dataset.windowId === focused)?.focus();
+  }
+
+  function showList() {
+    const previous = selected;
+    selected = undefined;
+    chooser.hidden = true;
+    list.hidden = false;
+    views.get(previous)?.button.focus();
   }
 
   function createTile(entry) {
@@ -61,7 +94,13 @@
     const button = document.createElement("button");
     button.type = "button";
     button.className = "apps-launch";
-    button.onclick = () => void useEntry(entry.id, "open");
+    button.onclick = () => {
+      if (view.windows?.length > 1) {
+        showWindows({ id: entry.id, name: name.textContent, windows: view.windows });
+        content.scrollTop = 0;
+        back.focus();
+      } else void useEntry(entry.id, "open");
+    };
     const image = new Image();
     image.alt = "";
     image.hidden = true;
@@ -76,12 +115,10 @@
     tile.append(button);
 
     const pin = document.createElement("button");
-    if (tab === "desktop") {
-      pin.type = "button";
-      pin.className = "apps-pin";
-      pin.onclick = () => { if (pin.getAttribute("aria-disabled") !== "true") void useEntry(entry.id, "pin"); };
-      tile.append(pin);
-    }
+    pin.type = "button";
+    pin.className = "apps-pin";
+    pin.onclick = () => { if (pin.getAttribute("aria-disabled") !== "true") void useEntry(entry.id, "pin"); };
+    tile.append(pin);
     const view = { tile, button, image, initial, name, source, pin };
     views.set(entry.id, view);
     visibleTiles.observe(tile);
@@ -91,6 +128,15 @@
   function render(value) {
     panel.dataset.material = value.material;
     panel.dataset.night = String(value.night);
+    const title = document.getElementById("apps-title");
+    title.hidden = !value.overflow;
+    document.getElementById("apps-tabs").hidden = value.overflow;
+    document.getElementById("apps-fixed").hidden = !value.overflow || !value.entries.some((entry) => entry.pinned);
+    document.getElementById("apps-running-section").hidden = !value.overflow || !value.entries.some((entry) => !entry.pinned);
+    if (value.overflow) {
+      content.removeAttribute("role");
+      content.setAttribute("aria-labelledby", title.id);
+    }
     const names = new Map();
     const ids = new Set();
     for (const entry of value.entries) {
@@ -104,21 +150,34 @@
       tile.remove();
       views.delete(id);
     }
-    for (const [index, entry] of value.entries.entries()) {
+    let fixedIndex = 0, runningIndex = 0;
+    for (const entry of value.entries) {
       const view = views.get(entry.id) || createTile(entry);
       const { tile, button, name, source, pin, initial } = view;
+      view.windows = entry.windows;
       name.textContent = entry.name;
       initial.textContent = Array.from(entry.name)[0] || "·";
       button.title = entry.source ? entry.name + " · " + entry.source : entry.name;
-      source.textContent = names.get(entry.name) > 1 ? entry.source || "" : "";
+      const count = entry.windows?.length;
+      source.textContent = count > 1 ? `${count} 个窗口` : count ? "运行中" : entry.frequent ? "近期常用"
+        : names.get(entry.name) > 1 ? entry.source || "" : "";
       source.hidden = !source.textContent;
-      if (tab === "desktop") {
+      pin.hidden = tab !== "desktop" && !entry.frequent;
+      if (!pin.hidden) {
         pin.setAttribute("aria-disabled", String(entry.pinned));
         pin.title = entry.pinned ? "已固定到 Dock 和常用" : "固定到 Dock 和常用";
         pin.setAttribute("aria-label", pin.title + " · " + entry.name);
         pin.textContent = entry.pinned ? "✓" : "+";
       }
-      if (items.children[index] !== tile) items.insertBefore(tile, items.children[index] || null);
+      const isRunning = value.overflow && !entry.pinned;
+      const target = isRunning ? runningItems : items;
+      const index = isRunning ? runningIndex++ : fixedIndex++;
+      if (target.children[index] !== tile) target.insertBefore(tile, target.children[index] || null);
+    }
+    if (selected) {
+      const current = value.entries.find((entry) => entry.id === selected);
+      if (current?.windows?.length) showWindows(current);
+      else showList();
     }
   }
 
@@ -133,7 +192,8 @@
         render(value);
         rendered = snapshot;
       }
-      const empty = tab === "desktop" ? "桌面上暂无快捷方式" : "暂无固定项，可从「桌面」添加";
+      const empty = value.overflow ? "暂无应用" : tab === "desktop" ? "桌面上暂无快捷方式"
+        : "近期使用的应用会显示在这里，也可从「桌面」手动固定。";
       const message = problem || (value.partial ? "部分桌面快捷方式暂时无法读取" : value.entries.length ? "" : empty);
       if (status.textContent !== message) status.textContent = message;
     } catch (error) {
@@ -173,8 +233,11 @@
     };
   }
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") void api.hideApps().catch(() => {});
+    if (event.key !== "Escape") return;
+    if (selected) showList();
+    else void api.hideApps().catch(() => {});
   });
+  back.onclick = showList;
   tabs.common.focus();
   void refresh();
   setInterval(refresh, 1800);

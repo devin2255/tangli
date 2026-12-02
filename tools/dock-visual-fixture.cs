@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using System.Windows.Automation;
@@ -53,10 +54,13 @@ internal sealed class TestPlate : Form
     [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int capacity);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hwnd, int command);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr hwnd, int command);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+    [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern IntPtr FindWindow(string cls, string name);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
@@ -127,6 +131,7 @@ internal sealed class TestPlate : Form
             return 0;
         }
         if (args[0] == "hide") return ShowWindowAsync(new IntPtr(Int64.Parse(args[1])), 0) ? 0 : 1;
+        if (args[0] == "show") return ShowWindowAsync(new IntPtr(Int64.Parse(args[1])), 4) ? 0 : 1;
         if (args[0] == "reshow-taskbar")
         {
             var clock = Stopwatch.StartNew();
@@ -166,9 +171,47 @@ internal sealed class TestPlate : Form
         {
             using (var window = new Form { Text = args.Length > 1 ? args[1] : "Tangli foreground fixture", StartPosition = FormStartPosition.CenterScreen })
             {
+                if (args.Length > 2 && args[2] == "fullscreen")
+                {
+                    window.FormBorderStyle = FormBorderStyle.None;
+                    window.StartPosition = FormStartPosition.Manual;
+                    window.Bounds = Screen.PrimaryScreen.Bounds;
+                }
                 window.Shown += delegate { ShowWindow(window.Handle, 5); window.Activate(); };
                 Application.Run(window);
             }
+            return 0;
+        }
+        if (args[0] == "foreground-info" || args[0] == "dismiss-network")
+        {
+            IntPtr active = GetForegroundWindow();
+            uint foregroundPid;
+            GetWindowThreadProcessId(active, out foregroundPid);
+            var cls = new StringBuilder(128);
+            GetClassName(active, cls, cls.Capacity);
+            using (var process = Process.GetProcessById((int)foregroundPid))
+            {
+                string name = process.ProcessName;
+                string windowClass = cls.ToString();
+                if (args[0] == "dismiss-network")
+                {
+                    if ((name == "ShellExperienceHost" || name == "ShellHost" || name == "explorer") &&
+                        (windowClass == "Windows.UI.Core.CoreWindow" || windowClass == "XamlExplorerHostIslandWindow"))
+                    {
+                        keybd_event(27, 0, 0, UIntPtr.Zero);
+                        keybd_event(27, 0, 2, UIntPtr.Zero);
+                    }
+                }
+                else Console.WriteLine(new JavaScriptSerializer().Serialize(new { process = name, cls = windowClass }));
+            }
+            return 0;
+        }
+        if (args[0] == "window-center")
+        {
+            Rect rect;
+            if (!GetWindowRect(new IntPtr(Int64.Parse(args[1])), out rect)) return 1;
+            Console.WriteLine(new JavaScriptSerializer().Serialize(new[] {
+                (rect.Left + rect.Right) / 2, (rect.Top + rect.Bottom) / 2 }));
             return 0;
         }
         if (args[0] == "preview-button")
@@ -178,9 +221,40 @@ internal sealed class TestPlate : Form
             IntPtr button = FindWindowEx(preview, IntPtr.Zero, null, args[1]);
             Rect bounds;
             if (!GetWindowRect(button, out bounds)) { Console.Error.WriteLine("Preview button is absent"); return 1; }
+            if (args.Length > 2 && args[2] == "close")
+            {
+                IntPtr close = IntPtr.Zero;
+                Rect candidate;
+                while ((close = FindWindowEx(preview, close, null, "×")) != IntPtr.Zero)
+                {
+                    if (!GetWindowRect(close, out candidate) || candidate.Left < bounds.Left ||
+                        candidate.Top < bounds.Top || candidate.Right > bounds.Right || candidate.Bottom > bounds.Bottom) continue;
+                    bounds = candidate;
+                    break;
+                }
+                if (close == IntPtr.Zero) { Console.Error.WriteLine("Close button is absent"); return 1; }
+            }
             Console.WriteLine(new JavaScriptSerializer().Serialize(new[] {
                 (bounds.Left + bounds.Right) / 2, (bounds.Top + bounds.Bottom) / 2 }));
             return 0;
+        }
+        if (args[0] == "menu-item")
+        {
+            var owner = new PropertyCondition(AutomationElement.ProcessIdProperty, Int32.Parse(args[1]));
+            var name = new PropertyCondition(AutomationElement.NameProperty, args[2]);
+            var type = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem);
+            foreach (AutomationElement surface in AutomationElement.RootElement.FindAll(TreeScope.Children, owner))
+            {
+                var item = surface.FindFirst(TreeScope.Descendants, new AndCondition(name, type));
+                if (item == null) continue;
+                var bounds = item.Current.BoundingRectangle;
+                if (bounds.Width <= 0 || bounds.Height <= 0) continue;
+                Console.WriteLine(new JavaScriptSerializer().Serialize(new[] {
+                    (int)(bounds.X + bounds.Width / 2), (int)(bounds.Y + bounds.Height / 2) }));
+                return 0;
+            }
+            Console.Error.WriteLine("Menu item is not visible");
+            return 1;
         }
         if (args[0] == "cursor")
         {

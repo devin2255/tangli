@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN" class="volume-page">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <title>塘里 音量</title>
+  <link rel="stylesheet" href="dock.css">
+</head>
+<body>
+  <main id="volume-panel" class="volume-panel" aria-labelledby="volume-title">
+    <header>
+      <h1 id="volume-title">系统音量</h1>
+      <button id="volume-close" type="button" aria-label="关闭音量面板">×</button>
+    </header>
+    <div class="volume-controls">
+      <button id="volume-mute" type="button" aria-pressed="false" disabled>静音</button>
+      <input id="volume-level" type="range" min="0" max="100" step="1" value="0" aria-label="系统音量" disabled>
+      <output id="volume-value" for="volume-level">—</output>
+    </div>
+    <p id="volume-status" role="status">正在读取音量…</p>
+  </main>
+  <script src="volume.js"></script>
+</body>
+</html>

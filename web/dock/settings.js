@@ -1,7 +1,9 @@
 (() => {
   const api = window.tangliDock;
   const $ = (id) => document.getElementById(id);
-  const inputs = ["layout", "edge", "displayId", "iconSize", "opacity", "magnify", "autohide", "followPond"];
+  const inputs = ["layout", "edge", "displayId", "iconSize", "opacity", "magnify", "hoverPreview", "showTrayInCoexist", "followPond"];
+  const modes = document.querySelectorAll('input[name="visibilityMode"]');
+  const glassSample = document.querySelector('[data-material="frosted"] > .sample');
   let state;
   let available = [];
   let categoriesDirty = false;
@@ -38,6 +40,11 @@
     state = value;
     const s = value.settings;
     $("enabled").checked = s.enabled;
+    const frosted = s.material === "frosted";
+    $("liquid-glass-help").hidden = s.material !== "liquid";
+    $("opacity-label").textContent = frosted ? "玻璃透明度" : "底板不透明度";
+    $("opacity").min = frosted ? 0 : 35;
+    glassSample.style.setProperty("--glass-transparency", s.glassTransparency / 100);
     for (const option of document.querySelectorAll("button[data-material]")) {
       option.setAttribute("aria-pressed", String(option.dataset.material === s.material));
     }
@@ -46,17 +53,19 @@
     for (const key of inputs) {
       const input = $(key);
       if (input.type === "checkbox") input.checked = s[key];
+      else if (key === "opacity" && frosted) input.value = s.glassTransparency;
       else input.value = s[key] == null ? "" : String(s[key]);
     }
+    for (const mode of modes) mode.checked = mode.value === value.visibilityMode;
     $("displayId").value ||= "";
     $("size-readout").textContent = s.iconSize + " px";
-    $("opacity-readout").textContent = s.opacity + "%";
+    $("opacity-readout").textContent = $("opacity").value + "%";
     $("opacity").disabled = !["frosted", "lotus"].includes(s.material);
     for (const key of ["layout", "edge", "displayId", "iconSize"]) $(key).disabled = value.takeover || value.takingOver;
     if (value.takeover || value.takingOver) $("displayId").value = "";
     $("shortcut").textContent = value.shortcut ? "全局搜索 Ctrl+Alt+K" : "全局搜索快捷键被占用，可从 Dock 或托盘打开。";
     $("takeover-status").textContent = value.takeover
-      ? "各屏的 Windows 任务栏和桌面图标已隐藏，Dock 跟随主显示器。主屏窗口最大化时，居中 Dock 会收起，移到停靠边缘即可唤出。按 Ctrl+Alt+Shift+T 退出接管。"
+      ? "各屏的 Windows 任务栏和桌面图标已隐藏，Dock 跟随主显示器。按 Ctrl+Alt+Shift+T 退出接管。"
       : "接管会隐藏各屏的 Windows 任务栏和所有桌面图标，Dock 只显示在主显示器。退出接管后恢复原显示状态。";
     $("takeover").textContent = value.takingOver ? "正在接管…" : value.takeover ? "恢复 Windows 任务栏" : "接管任务栏";
     $("takeover").disabled = value.takingOver || (!value.takeover && !s.enabled);
@@ -85,11 +94,19 @@
       const value = input.type === "checkbox" ? input.checked
         : input.type === "range" ? Number(input.value)
           : key === "displayId" ? input.value ? Number(input.value) : null : input.value;
-      update(api.save({ [key]: value }));
+      const setting = key === "opacity" && state?.settings.material === "frosted" ? "glassTransparency" : key;
+      update(api.save({ [setting]: value }));
     };
   }
+  for (const mode of modes) mode.onchange = () => {
+    if (mode.checked) update(api.save({ visibilityMode: mode.value }));
+  };
   $("iconSize").oninput = () => { $("size-readout").textContent = $("iconSize").value + " px"; };
-  $("opacity").oninput = () => { $("opacity-readout").textContent = $("opacity").value + "%"; };
+  $("opacity").oninput = () => {
+    const { value } = $("opacity");
+    $("opacity-readout").textContent = value + "%";
+    if (state?.settings.material === "frosted") glassSample.style.setProperty("--glass-transparency", Number(value) / 100);
+  };
   $("enabled").onchange = () => update(api.enabled($("enabled").checked));
   $("takeover").onclick = () => {
     if (!state) return;

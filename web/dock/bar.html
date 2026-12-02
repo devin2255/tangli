@@ -9,14 +9,18 @@
 </head>
 <body>
   <nav id="bar" class="bar" aria-label="塘里 Dock" hidden>
-    <button id="start" type="button" class="tile system-tile" title="Windows 开始菜单" aria-label="Windows 开始菜单"><span class="windows-mark" aria-hidden="true"></span></button>
-    <div id="items" class="bar-items" aria-label="固定项和运行窗口"></div>
-    <div class="bar-system">
+    <div class="bar-start">
+      <button id="start" type="button" class="tile system-tile" title="Windows 开始菜单" aria-label="Windows 开始菜单" hidden><span class="windows-mark" aria-hidden="true"></span></button>
       <button id="apps" type="button" class="tile system-tile" title="应用与桌面快捷方式" aria-label="应用" aria-haspopup="dialog" aria-expanded="false"><span class="apps-mark" aria-hidden="true"></span></button>
-      <button id="add" type="button" class="tile system-tile" title="固定文件或文件夹" aria-label="固定文件或文件夹"><span class="add-mark" aria-hidden="true"></span></button>
+    </div>
+    <div id="app-strip" class="bar-applications" hidden>
+      <div id="items" class="bar-items" aria-label="固定项和运行窗口"></div>
+      <button id="overflow" type="button" class="tile system-tile" title="查看全部应用" aria-label="查看全部应用" aria-haspopup="dialog" aria-expanded="false" hidden><span class="overflow-mark" aria-hidden="true"></span></button>
+    </div>
+    <div class="bar-system">
       <button id="search" type="button" class="tile system-tile" title="搜索（Ctrl+Alt+K）" aria-label="搜索"><span class="search-mark" aria-hidden="true"></span></button>
-      <button id="tray" type="button" class="tile system-tile" title="后台应用" aria-label="后台应用" aria-haspopup="dialog" aria-expanded="false"><span class="tray-mark" aria-hidden="true"></span></button>
-      <button id="system" type="button" class="tile system-tile" title="系统入口与 Dock 设置" aria-label="系统入口与 Dock 设置"><span class="more-mark" aria-hidden="true"></span></button>
+      <button id="tray" type="button" class="tile system-tile" title="后台应用" aria-label="后台应用" aria-haspopup="dialog" aria-expanded="false" hidden><span class="tray-mark" aria-hidden="true"></span></button>
+      <button id="system" type="button" class="tile system-tile" title="系统入口与 Dock 设置" aria-label="系统入口与 Dock 设置" aria-expanded="false"><span class="more-mark" aria-hidden="true"></span></button>
     </div>
   </nav>
   <div id="bar-status" role="status" hidden></div>

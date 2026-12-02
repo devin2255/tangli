@@ -2,9 +2,9 @@
 <h1 align="center">塘里</h1>
 <p align="center"><strong>在 Windows 桌面养一池鱼，看荷花开落，听雨落水面。</strong></p>
 <p align="center">
-  <a href="https://github.com/devin2255/tangli/releases/download/v1.2.1/Tangli-v1.2.1-Setup.exe"><strong>下载 Windows 安装版</strong></a>
-  · <a href="https://github.com/devin2255/tangli/releases/download/v1.2.1/Tangli-v1.2.1-Windows-x64.exe">便携版</a>
-  · <a href="https://github.com/devin2255/tangli/releases/tag/v1.2.1">v1.2.1 更新说明</a>
+  <a href="https://github.com/devin2255/tangli/releases/download/v1.3.0/Tangli-v1.3.0-Setup.exe"><strong>下载 Windows 安装版</strong></a>
+  · <a href="https://github.com/devin2255/tangli/releases/download/v1.3.0/Tangli-v1.3.0-Windows-x64.exe">便携版</a>
+  · <a href="https://github.com/devin2255/tangli/releases/tag/v1.3.0">v1.3.0 更新说明</a>
 </p>
 
 ![塘里实际运行画面，雨点落在夏日池塘上，鱼群穿过荷叶间的水面](docs/screenshots/summer-rain.webp)
@@ -13,7 +13,7 @@
 
 ## 荷叶 Dock 与池畔小记
 
-**把常用应用放在荷叶上。** 从塘里托盘菜单启用 Dock，固定应用、切换窗口、找后台图标，或直接在桌面搜索文件。接管 Windows 任务栏后，窗口最大化时居中的 Dock 会收起，光标移到停靠边缘即可唤出。
+**把常用应用放在荷叶上。** 从塘里托盘菜单启用 Dock，固定应用、切换窗口、找后台图标，或直接在桌面搜索文件。开启智能隐藏后，窗口最大化时 Dock 会收起，光标移到停靠边缘即可唤出。
 
 <p align="center"><img src="docs/screenshots/lotus-dock.webp" width="705" alt="荷叶样式的塘里 Dock，应用图标放在荷叶上，左右两端是锦鲤"></p>
 
@@ -22,13 +22,16 @@
 | ![池畔小记展开后显示杭州天气、今日事项和专注计时](docs/screenshots/pond-journal.webp) | ![池塘里的鱼群随音乐排成爱心，两位好兄弟在中央表演](docs/screenshots/music-heart.webp) |
 | 看三日天气、记下今天的事，或开启 25 分钟专注计时。小屏幕会自动调整字号，想只看池塘时也可以隐藏。 | 有节拍时，鱼群会游成爱心、荷花、双环等队形。也可以在演示菜单里挑一个队形预览。 |
 
-### v1.2.1 更新
+### v1.3.0 更新
 
-- **多屏任务栏接管。** 隐藏各屏的 Windows 原生任务栏，塘里 Dock 跟随 Windows 主显示器。退出接管后恢复任务栏和桌面图标。
-- **鱼信息开关。** 在「池塘设置」关闭「悬停显示鱼信息」，提示会立即消失。设置会同步到各屏，重启后也会记住。
+- **液态玻璃。** 把鱼塘铺到桌面后，游过 Dock 圆边的鱼和荷叶轮廓会轻微折弯。磨砂玻璃也有了独立的透明度滑块。
+- **窗口预览与动态常用。** 悬停应用图标可预览运行中的窗口，单独切换或关闭。「应用 → 常用」按本机近期使用情况更新，固定图标保留原位。
+- **系统快捷操作。** 从 `⋯` 直接调音量、静音或打开 Windows 网络浮层。铺到桌面后，点鱼塘空白处即可收起面板。
+
+![塘里液态玻璃 Dock 的实拍，玻璃圆边透过夏日雨塘](docs/screenshots/liquid-glass-dock.webp)
 
 <details>
-<summary>查看新版池塘设置</summary>
+<summary>查看池塘设置</summary>
 
 ![池塘设置实际画面，左侧调整各品种数量，右侧有「悬停显示鱼信息」开关](docs/screenshots/pond-settings.webp)
 
@@ -46,7 +49,7 @@
 2. 在塘里窗口按 `F11` 铺到桌面。笔记本可试 `Fn + F11`，也可以右键水面选择「铺到桌面」。
 3. 从右上角进入「池塘设置」，或右键系统托盘里的「塘里」启用 Dock、检查更新及设置开机启动。
 
-直连 GitHub 较慢时，可以试试第三方镜像下载同一安装包。[镜像一](https://gh-proxy.com/https://github.com/devin2255/tangli/releases/download/v1.2.1/Tangli-v1.2.1-Setup.exe) · [镜像二](https://ghproxy.net/https://github.com/devin2255/tangli/releases/download/v1.2.1/Tangli-v1.2.1-Setup.exe)
+直连 GitHub 较慢时，可以试试第三方镜像下载同一安装包。[镜像一](https://gh-proxy.com/https://github.com/devin2255/tangli/releases/download/v1.3.0/Tangli-v1.3.0-Setup.exe) · [镜像二](https://ghproxy.net/https://github.com/devin2255/tangli/releases/download/v1.3.0/Tangli-v1.3.0-Setup.exe)
 
 ## 安装包下载趋势
 

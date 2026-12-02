@@ -22,21 +22,33 @@ internal static class DockAppearance
             @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1), 0);
         int build;
         Int32.TryParse(Convert.ToString(Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber", "0")), out build);
+        bool acrylic = SetAcrylic(hwnd, enabled, build);
         if (build >= 22621)
         {
-            int theme = dark ? 1 : 0, material = enabled ? 3 : 1;
-            DwmSetWindowAttribute(hwnd, 20, ref theme, 4);
-            if (DwmSetWindowAttribute(hwnd, 38, ref material, 4) == 0 && enabled) return true;
+            int material = enabled && !acrylic ? 3 : 1;
+            if (material == 3)
+            {
+                int theme = dark ? 1 : 0;
+                DwmSetWindowAttribute(hwnd, 20, ref theme, 4);
+            }
+            int result = DwmSetWindowAttribute(hwnd, 38, ref material, 4);
+            if (material == 3) return result == 0;
         }
+        return acrylic && enabled;
+    }
+
+    private static bool SetAcrylic(IntPtr hwnd, bool enabled, int build)
+    {
         if (build < 17763) return false;
-        var accent = new Accent { State = enabled ? 4 : 0, Tint = dark ? 0x50231e1bu : 0x32e4e9e8u };
+        // Acrylic requires a nonzero alpha. The adjustable tint is drawn by the Dock.
+        var accent = new Accent { State = enabled ? 4 : 0, Tint = 0x01ffffffu };
         int bytes = Marshal.SizeOf(typeof(Accent));
         IntPtr buffer = Marshal.AllocHGlobal(bytes);
         try
         {
             Marshal.StructureToPtr(accent, buffer, false);
             var data = new Composition { Attribute = 19, Data = buffer, Size = new IntPtr(bytes) };
-            return SetWindowCompositionAttribute(hwnd, ref data) && enabled;
+            return SetWindowCompositionAttribute(hwnd, ref data);
         }
         catch (EntryPointNotFoundException) { return false; }
         finally { Marshal.FreeHGlobal(buffer); }

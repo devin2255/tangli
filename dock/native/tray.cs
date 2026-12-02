@@ -32,6 +32,7 @@ internal static class ShellTray
     [DllImport("kernel32.dll")] private static extern bool ReadProcessMemory(IntPtr process, IntPtr address, [Out] byte[] data, UIntPtr size, out UIntPtr read);
     [DllImport("user32.dll")] private static extern IntPtr CopyIcon(IntPtr original);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr handle);
+    [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(uint pid);
 
     internal static object Execute(Dictionary<string, object> command)
     {
@@ -74,9 +75,30 @@ internal static class ShellTray
             throw new InvalidOperationException("这个后台应用的托盘图标已变化，请刷新后重试");
         bool context = action == "tray-context";
         var position = new Point(Convert.ToInt32(command["x"]), Convert.ToInt32(command["y"]));
-        if (!selected.Invoke(context, position))
+        if (!(context ? selected.Invoke(true, position) : Activate(selected, explorer, position)))
             throw new InvalidOperationException(context ? "这个托盘图标暂时无法打开应用菜单" : "这个托盘图标暂时无法打开");
         return true;
+    }
+
+    private static bool Activate(Entry entry, uint explorer, Point position)
+    {
+        uint pid = entry.OwnerProcess;
+        string executable = pid == 0 ? "" : Path.GetFileName(DesktopApi.ImagePath(pid)).ToLowerInvariant();
+        bool restoreWindow = DesktopApi.SupportsTrayWindow(executable);
+        if (restoreWindow && DesktopApi.SwitchTrayWindow(executable, pid, flash: true) == "switched") return true;
+
+        // Let the receiving process use the click to show its own UI.
+        AllowSetForegroundWindow(pid == 0 ? explorer : pid);
+        bool invoked = entry.Invoke(false, position);
+        if (!restoreWindow) return invoked;
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            System.Threading.Thread.Sleep(150);
+            string result = DesktopApi.SwitchTrayWindow(executable, pid, flash: true);
+            if (result == "switched") return true;
+            if (result == "blocked") break;
+        }
+        return false;
     }
 
     private static uint ProcessOf(IntPtr window)
@@ -267,6 +289,7 @@ internal static class ShellTray
     private abstract class Entry
     {
         internal string Id, Name;
+        internal virtual uint OwnerProcess { get { return 0; } }
         internal virtual string Icon() { return ""; }
         internal abstract bool Invoke(bool context, Point position);
     }
@@ -311,6 +334,8 @@ internal static class ShellTray
             }
             finally { if (copy != IntPtr.Zero) DestroyIcon(copy); }
         }
+
+        internal override uint OwnerProcess { get { return pid; } }
 
         internal override bool Invoke(bool context, Point position)
         {

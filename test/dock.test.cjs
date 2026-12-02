@@ -6,9 +6,39 @@ const path = require("node:path");
 const { createHash } = require("node:crypto");
 const { Worker } = require("node:worker_threads");
 const { setTimeout: delay } = require("node:timers/promises");
-const { normalizeSettings, dockGeometry, groupWindows, anchoredPanelBounds } = require("../dock/model");
+const { normalizePin, normalizeSettings, dockVisibilityMode, dockGeometry, dockPointerZone, groupWindows, anchoredPanelBounds } = require("../dock/model");
 const { parseQuery, mergeResults } = require("../dock/search-model");
 const { buildNative, createClient } = require("../dock/native");
+const { createUsageTracker } = require("../dock/usage");
+
+test("frequent applications require real focus, rank by recently weighted usage, and survive restart", async () => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), "tangli-frequency-test-"));
+  const file = path.join(base, "usage.json");
+  const hour = 3_600_000;
+  const now = Date.now() - 12 * 24 * hour;
+  const editor = normalizePin({ target: "C:\\Apps\\editor.exe", name: "编辑器" });
+  const browser = normalizePin({ target: "C:\\Apps\\browser.exe", name: "浏览器" });
+  try {
+    const usage = createUsageTracker(file);
+    usage.observe(editor, 0, now);
+    usage.observe(editor, 0, now + 5000);
+    usage.observe(browser, 130000, now + 6500);
+    assert.deepEqual(usage.frequent(now + 7000), []);
+    usage.observe(editor, 0, now + 8000);
+    usage.observe({ ...editor, title: "文档标题" }, 0, now + 14000);
+    usage.observe(editor, 0, now + 314000);
+    assert.deepEqual(usage.frequent(now + 315000), [editor]);
+
+    const later = now + 8 * 24 * hour;
+    usage.observe(browser, 0, later);
+    usage.observe(browser, 0, later + 6000);
+    assert.deepEqual(usage.frequent(later + 7000), [browser, editor]);
+    usage.flush();
+    assert.doesNotMatch(await fs.readFile(file, "utf8"), /文档标题/);
+    assert.deepEqual(createUsageTracker(file).frequent(), [browser, editor]);
+    assert.deepEqual(createUsageTracker(file).frequent(now + 40 * 24 * hour), []);
+  } finally { await fs.rm(base, { recursive: true, force: true }); }
+});
 
 test("keeps Dock settings independent and normalizes duplicate paths", () => {
   const settings = normalizeSettings({
@@ -25,6 +55,28 @@ test("keeps Dock settings independent and normalizes duplicate paths", () => {
   assert.equal(settings.iconSize, 33);
   assert.deepEqual(settings.pins.map((pin) => pin.id), ["path:d:\\work"]);
   assert.deepEqual(settings.indexRoots, ["D:\\"]);
+});
+
+test("migrates legacy plate opacity and keeps Frosted transparency independent", () => {
+  assert.equal(normalizeSettings({ opacity: 35 }).glassTransparency, 100);
+  assert.equal(normalizeSettings({ opacity: 100 }).glassTransparency, 0);
+  const settings = normalizeSettings({ opacity: 67, glassTransparency: 0 });
+  assert.equal(settings.opacity, 67);
+  assert.equal(settings.glassTransparency, 0);
+  assert.equal(normalizeSettings({ ...settings, glassTransparency: 120 }).glassTransparency, 100);
+});
+
+test("preserves legacy auto-hide and applies the default for the current taskbar mode", () => {
+  for (const legacy of [{}, { autohide: false }, { visibilityMode: "invalid" }]) {
+    const settings = normalizeSettings(legacy);
+    assert.equal(dockVisibilityMode(settings, false), "always");
+    assert.equal(dockVisibilityMode(settings, true), "smart");
+    assert.equal(settings.hoverPreview, true);
+  }
+  assert.equal(dockVisibilityMode(normalizeSettings({ autohide: true }), true), "auto");
+  assert.equal(dockVisibilityMode(normalizeSettings({ autohide: true }), false), "auto");
+  assert.equal(dockVisibilityMode(normalizeSettings({ autohide: true, visibilityMode: "always" }), true), "always");
+  assert.equal(normalizeSettings({ hoverPreview: false }).hoverPreview, false);
 });
 
 test("leaves room for a 1.5× magnified icon at the maximum size on every edge", () => {
@@ -45,7 +97,7 @@ test("the visible Dock anchors to the original work area for each edge and layou
     workArea: { x: -1400, y: -100, width: 1400, height: 860 },
   };
   assert.deepEqual(dockGeometry(display, normalizeSettings({ edge: "right" }), 0).bounds,
-    { x: -67, y: 190, width: 60, height: 280 });
+    { x: -67, y: 240, width: 60, height: 180 });
   for (const edge of ["bottom", "left", "right"]) {
     for (const layout of ["floating", "full"]) {
       const g = dockGeometry(display, normalizeSettings({ edge, layout }), 2);
@@ -54,6 +106,47 @@ test("the visible Dock anchors to the original work area for each edge and layou
       assert.ok(g.bounds.x >= display.workArea.x && g.bounds.y >= display.workArea.y);
     }
   }
+});
+
+test("shows Windows entries in takeover and allows only the tray in coexistence", () => {
+  const bounds = { x: 0, y: 0, width: 1400, height: 900 };
+  const display = { bounds, workArea: bounds };
+  const settings = normalizeSettings({ iconSize: 40 });
+  const coexist = dockGeometry(display, settings, 3);
+  const withTray = dockGeometry(display, normalizeSettings({ ...settings, showTrayInCoexist: true }), 3);
+  const takeover = dockGeometry(display, settings, 3, true);
+  assert.deepEqual([coexist.showStart, coexist.showTray], [false, false]);
+  assert.deepEqual([withTray.showStart, withTray.showTray], [false, true]);
+  assert.deepEqual([takeover.showStart, takeover.showTray], [true, true]);
+  assert.equal(takeover.bounds.width - withTray.bounds.width, 42);
+  assert.equal(withTray.bounds.width - coexist.bounds.width, 42);
+});
+
+test("wakes from a physical edge even when the Windows taskbar reduces the work area", () => {
+  const display = {
+    bounds: { x: -1400, y: -100, width: 1400, height: 900 },
+    workArea: { x: -1400, y: -100, width: 1400, height: 860 },
+  };
+  const geometry = dockGeometry(display, normalizeSettings(), 2);
+  assert.equal(dockPointerZone(display, geometry, { x: -1300, y: 799 }), "edge");
+  assert.equal(dockPointerZone(display, geometry, { x: -700, y: 757 }), "edge");
+  assert.equal(dockPointerZone(display, geometry, { x: -700, y: 778 }), "dock");
+  assert.equal(dockPointerZone(display, geometry, { x: -700, y: geometry.bounds.y + 12 }), "dock");
+  assert.equal(dockPointerZone(display, geometry, { x: -700, y: 800 }), null);
+  const side = dockGeometry(display, normalizeSettings({ edge: "right" }), 2);
+  assert.equal(dockPointerZone(display, side, { x: -1, y: 350 }), "edge");
+  assert.equal(dockPointerZone(display, side, { x: 0, y: 350 }), null);
+});
+
+test("takeover geometry remains at the physical edge while Explorer changes its work area", () => {
+  const bounds = { x: -1300, y: -100, width: 1300, height: 900 };
+  const reserved = { bounds, workArea: { ...bounds, height: 860 } };
+  const restored = { bounds, workArea: bounds };
+  const settings = normalizeSettings({ material: "lotus" });
+  const dock = dockGeometry(reserved, settings, 2, true);
+  assert.deepEqual(dock, dockGeometry(restored, settings, 2, true));
+  assert.equal(dockPointerZone(reserved, dock, { x: -650, y: 799 }, false), "edge");
+  assert.notEqual(dockPointerZone(reserved, dock, { x: -650, y: 757 }, false), "edge");
 });
 
 test("opens the panel inward and keeps it on screen even when the preferred size does not fit", () => {
@@ -91,8 +184,11 @@ test("gives the lotus Dock room for both koi on each edge without changing full 
     const standard = dockGeometry(display, plain, 3);
     assert.equal(themed.bounds[length], standard.bounds[length] + 64);
     assert.equal(themed.thickness, standard.thickness);
-    assert.deepEqual(dockGeometry(display, { ...settings, layout: "full" }, 3),
-      dockGeometry(display, { ...plain, layout: "full" }, 3));
+    assert.deepEqual(dockGeometry(display, { ...settings, layout: "full" }, 3).bounds,
+      dockGeometry(display, { ...plain, layout: "full" }, 3).bounds);
+    assert.equal(dockGeometry(display, settings, 48).ornamentSpace, 0);
+    const compact = { workArea: { x: 0, y: 0, width: 380, height: 380 } };
+    assert.equal(dockGeometry(compact, settings, 3).ornamentSpace, 36);
   }
 });
 

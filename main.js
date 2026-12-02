@@ -46,6 +46,8 @@ let applicationQuitting = false;
 let dockTools = null;
 let pondHour = null;
 const wallpaperWindows = new Map();
+let dockGlassLayout = null;
+let dockGlassRecipient = null;
 let wallpaperStarting = false;
 let dockDesktopShown = false;
 let displayRefreshTimer = null;
@@ -481,6 +483,23 @@ async function offerInstall() {
   if (answer.response === 0) await installDownloadedUpdate();
 }
 
+function updatePromptDetail(notes, portable) {
+  const lines = notes.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (/^#\s+塘里\s+v\d+\.\d+\.\d+$/i.test(lines[0] || "")) lines.shift();
+  const bullets = lines.filter((line) => /^[-*+]\s+/.test(line));
+  const changes = (bullets.length ? bullets : lines).map((line) => line
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/^[-*+]\s+/, "• ")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/\*\*|`/g, "")
+    .trim()).filter(Boolean);
+  const excerpt = [...changes.slice(0, 5).join("\n")];
+  const text = excerpt.length > 420 || changes.length > 5
+    ? excerpt.slice(0, 420).join("").trimEnd() + "…" : excerpt.join("");
+  const instructions = portable ? "下载完成后，可选择重启并更新。" : "可以打开发行页面，查看说明并下载新版。";
+  return (text ? `本次更新\n${text}\n\n` : "") + instructions;
+}
+
 async function checkUpdates(interactive = false) {
   if (updatePhase === "ready") { if (interactive) await offerInstall(); return; }
   if (["prompting", "confirming"].includes(updatePhase)) return;
@@ -505,8 +524,14 @@ async function checkUpdates(interactive = false) {
     const portable = portableExecutable();
     setUpdatePhase("prompting");
     const answer = await message({ type: "info", message: `发现新版本 v${release.version}`,
-      detail: portable ? "可在线下载并在重启后更新。下载前不会修改当前程序。" : "当前运行方式不支持自动替换，可打开发行页面下载便携版。",
-      buttons: [portable ? "下载更新" : "打开下载页面", "稍后"], defaultId: 0, cancelId: 1 });
+      detail: updatePromptDetail(release.notes, portable),
+      buttons: portable ? ["下载更新", "稍后", "查看完整说明"] : ["打开下载页面", "稍后"],
+      defaultId: 0, cancelId: 1 });
+    if (portable && answer.response === 2) {
+      setUpdatePhase("available");
+      await shell.openExternal(release.releaseURL);
+      return;
+    }
     if (answer.response !== 0) { setUpdatePhase("available"); return; }
     if (!portable) { setUpdatePhase("available"); await shell.openExternal(release.releaseURL); return; }
     downloading = true;
@@ -534,6 +559,24 @@ function parseOk(line) {
 
 function sendState() {
   broadcast("wallpaper-state", wallpaperOn);
+  syncDockGlass();
+}
+
+function dockGlassFor(entry) {
+  if (!wallpaperOn || !entry || dockGlassLayout?.displayId !== entry.id) return null;
+  const { x, y, width, height, radius } = dockGlassLayout;
+  return { x: x - entry.bounds.x, y: y - entry.bounds.y, width, height, radius };
+}
+
+function syncDockGlass() {
+  const entry = dockGlassLayout && wallpaperWindows.get(dockGlassLayout.displayId);
+  const layout = dockGlassFor(entry);
+  const recipient = layout && !entry.window.isDestroyed() ? entry.window.webContents : null;
+  if (dockGlassRecipient !== recipient && dockGlassRecipient && !dockGlassRecipient.isDestroyed()) {
+    dockGlassRecipient.send("wallpaper:dock-glass", null);
+  }
+  dockGlassRecipient = recipient;
+  if (recipient) recipient.send("wallpaper:dock-glass", layout);
 }
 
 function registerWallpaperHotkey() {
@@ -753,6 +796,8 @@ function onDeskLine(line) {
     deskHover = entry;
   }
   if (!entry) return;
+  // WorkerW clicks can be consumed by our mouse hook without moving focus.
+  if (parts[0] === "down" || parts[0] === "tap") dockTools?.dismissSurfaces();
   const [x, y] = normalizedPoint(entry.rect, sx, sy);
   if (parts[0] === "wheel") {
     const delta = Number(parts[3]) || 0;
@@ -878,6 +923,7 @@ async function moveWallpaperWindow(entry, display) {
 async function clearWallpaperWindows() {
   const entries = [...wallpaperWindows.values()];
   wallpaperWindows.clear();
+  syncDockGlass();
   for (const entry of entries) {
     try { await detachWallpaperWindow(entry); } catch (error) { logWallpaperError(error); }
     if (entry.window !== win && !entry.window.isDestroyed()) entry.window.destroy();
@@ -975,7 +1021,7 @@ async function refreshWallpaperDisplays() {
     balloon("显示器布局更新失败，已恢复窗口；可以按 F11 重试。");
   } finally {
     displayRefreshBusy = false;
-    if (wallpaperOn) startDeskInput();
+    if (wallpaperOn) { syncDockGlass(); startDeskInput(); }
   }
 }
 
@@ -1181,6 +1227,12 @@ function fromPond(event) {
       !entry.window.isDestroyed() && entry.window.webContents.id === event.sender.id));
 }
 
+ipcMain.handle("wallpaper:dock-glass", (event) => {
+  if (!fromPond(event) || !dockGlassLayout) return null;
+  const entry = wallpaperWindows.get(dockGlassLayout.displayId);
+  return entry && !entry.window.isDestroyed() && entry.window.webContents === event.sender ? dockGlassFor(entry) : null;
+});
+
 ipcMain.on("scene:hour", (event, hour) => {
   if (event.sender.id !== win?.webContents.id || !fromPond(event) || !Number.isInteger(hour) || hour < 0 || hour > 24) return;
   pondHour = hour % 24;
@@ -1256,6 +1308,7 @@ app.whenReady().then(() => {
     dockTools = createDock({
       refreshTray: refreshTrayMenu,
       toggleDesktop: showDockDesktop,
+      updateGlassLayout: (layout) => { dockGlassLayout = layout; syncDockGlass(); },
       log: (error) => {
         try { fs.appendFileSync(path.join(app.getPath("userData"), "dock-error.log"), new Date().toISOString() + " " + String(error.stack || error) + "\n"); }
         catch { /* Keep the pond available if the error log cannot be written. */ }

@@ -41,6 +41,7 @@ internal static class Program
                     return 0;
                 case "index-store": return IndexStore.Run(RunRequests);
                 case "tray": return RunRequests(ShellTray.Execute);
+                case "volume": return RunRequests(DockVolume.Execute);
             }
             return args[0] == "search" ? RunRequests(SearchProviders.Execute)
                 : RunRequests(delegate(Dictionary<string, object> request) { return DesktopApi.Execute(request, Convert.ToUInt32(args[1])); });
@@ -222,10 +223,26 @@ internal static class DesktopApi
                 return true;
             case "close": return PostMessage(new IntPtr(Convert.ToInt64(request["handle"])), WmClose, IntPtr.Zero, IntPtr.Zero);
             case "start": SendChord(0x11, 0x1B); return true;
+            case "dismiss-flyout": return DismissFlyout(Convert.ToBoolean(request["start"]), Convert.ToBoolean(request["opening"]));
             case "desktop":
                 ShowDesktop(request.ContainsKey("action") ? Convert.ToString(request["action"]) : "toggle");
                 return true;
             case "quick-settings": SendChord(0x5B, 0x41); return true;
+            case "network-flyout":
+                using (var protocol = Registry.ClassesRoot.OpenSubKey("ms-availablenetworks"))
+                {
+                    if (protocol != null)
+                    {
+                        try
+                        {
+                            using (Process.Start(new ProcessStartInfo("ms-availablenetworks:") { UseShellExecute = true })) { }
+                            return true;
+                        }
+                        catch (Win32Exception) { /* Open the Windows quick controls when the protocol is unavailable. */ }
+                    }
+                }
+                SendChord(0x5B, 0x41);
+                return true;
             case "notifications":
                 int build;
                 Int32.TryParse(Convert.ToString(Registry.GetValue(
@@ -363,9 +380,11 @@ internal static class DesktopApi
             return true;
         }, IntPtr.Zero);
         bool foregroundHere = MonitorFromWindow(foreground, 0) == dockMonitor;
+        var input = new LastInput { Size = (uint)Marshal.SizeOf(typeof(LastInput)) };
         return new
         {
             windows = windows,
+            idleMs = GetLastInputInfo(ref input) ? unchecked((uint)Environment.TickCount - input.Time) : 0U,
             fullscreen = IsFullscreen(foregroundHere ? foreground : topOnDockMonitor, dockMonitor, ownPid),
             maximized = foregroundHere
                 ? IsMaximizedOnMonitor(foreground, dockMonitor) || IsMaximizedOnMonitor(foregroundRoot, dockMonitor)
@@ -394,14 +413,28 @@ internal static class DesktopApi
 
     internal static string SwitchClash(bool toggle, bool flash = false)
     {
+        return SwitchTrayWindow("clash-verge.exe", 0, toggle, flash);
+    }
+
+    internal static bool SupportsTrayWindow(string executable)
+    {
+        return executable == "clash-verge.exe" || executable == "weixin.exe" || executable == "wechat.exe";
+    }
+
+    internal static string SwitchTrayWindow(string executable, uint owner, bool toggle = false, bool flash = false)
+    {
         IntPtr mainWindow = IntPtr.Zero;
         uint mainPid = 0;
         EnumWindows(delegate(IntPtr window, IntPtr unused) {
-            // The tray can hide the real top-level window. Ignore secondary startup error dialogs.
-            if (ClassName(window) != "Tauri Window" || Title(window) != "Clash Verge") return true;
+            // Only restore a recognizable main window, never an app's hidden tray message window.
+            string title = Title(window);
+            if (executable == "clash-verge.exe" ? title != "Clash Verge" || ClassName(window) != "Tauri Window"
+                : (title != "微信" && title != "WeChat" && title != "Weixin") ||
+                  GetWindow(window, 4) != IntPtr.Zero || (GetWindowLong(window, -20) & 0x80) != 0) return true;
             uint pid;
             GetWindowThreadProcessId(window, out pid);
-            if (!String.Equals(Path.GetFileName(ImagePath(pid)), "clash-verge.exe", StringComparison.OrdinalIgnoreCase)) return true;
+            if ((owner != 0 && owner != pid) ||
+                !String.Equals(Path.GetFileName(ImagePath(pid)), executable, StringComparison.OrdinalIgnoreCase)) return true;
             mainWindow = window;
             mainPid = pid;
             return false;
@@ -517,11 +550,41 @@ internal static class DesktopApi
         finally { Marshal.ReleaseComObject(shell); }
     }
 
+    private static bool DismissFlyout(bool start, bool opening)
+    {
+        int attempts = opening ? 8 : 1;
+        for (int i = 0; i < attempts; i++)
+        {
+            IntPtr foreground = GetForegroundWindow();
+            uint pid;
+            GetWindowThreadProcessId(foreground, out pid);
+            string name = Path.GetFileName(ImagePath(pid)).ToLowerInvariant();
+            bool search = name == "searchapp.exe" || name == "searchhost.exe" || name == "searchui.exe";
+            bool matches = start ? name == "startmenuexperiencehost.exe" || search
+                : name == "shellexperiencehost.exe" || name == "shellhost.exe"
+                  || name == "explorer.exe" && ClassName(foreground) == "XamlExplorerHostIslandWindow";
+            if (matches && foreground == GetForegroundWindow())
+            {
+                // Escape can clear the Start menu's current selection without dismissing it.
+                if (start && !search) SendChord(0x11, 0x1B);
+                else SendKey(0x1B);
+                return true;
+            }
+            if (i + 1 < attempts) Thread.Sleep(25);
+        }
+        return false;
+    }
+
+    private static void SendKey(byte key)
+    {
+        keybd_event(key, 0, 0, UIntPtr.Zero);
+        keybd_event(key, 0, 2, UIntPtr.Zero);
+    }
+
     internal static void SendChord(byte modifier, byte key)
     {
         keybd_event(modifier, 0, 0, UIntPtr.Zero);
-        keybd_event(key, 0, 0, UIntPtr.Zero);
-        keybd_event(key, 0, 2, UIntPtr.Zero);
+        SendKey(key);
         keybd_event(modifier, 0, 2, UIntPtr.Zero);
     }
 }
