@@ -45,6 +45,11 @@ contextBridge.exposeInMainWorld("wallpaper", {
   },
 });
 
+contextBridge.exposeInMainWorld("fishGifts", {
+  pick: () => ipcRenderer.invoke("fish-gift:pick"),
+  preview: (data) => ipcRenderer.invoke("fish-gift:preview", data),
+});
+
 contextBridge.exposeInMainWorld("systemMusic", {
   state: () => ipcRenderer.invoke("music:state"),
   onChange: (cb) => ipcRenderer.on("system-music-state", (_event, value) => cb(value)),

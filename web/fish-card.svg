@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="750" viewBox="0 0 330 240" preserveAspectRatio="xMidYMid slice">
+<defs><g id="waves" fill="none" stroke="#d2ffee"><circle r="35" opacity=".24"/><circle r="47" opacity=".15"/><circle r="53" opacity=".10"/></g>
+<g id="leaf"><path fill="#265747" stroke="#86a86c" d="M0 0 L60 19 Q50 55 15 58 Q-23 69 -44 44 Q-71 18 -60 -13 Q-54 -50 -22 -56 Q7 -74 36 -48 Q60 -40 62 -5Z"/><path stroke="#85a576" opacity=".55" fill="none" d="M-57 16L0 0L-45 -35M-19 57L0 0L-5 -59M25 55L0 0L40 -40M51 34L0 0L-44 40"/><circle fill="#c8db8c" r="3"/></g>
+<path id="petal" d="M0 0Q-15 -11 0 -31Q15 -11 0 0" fill="#ffe5dd" stroke="#d68e8f" stroke-width=".8"/>
+</defs>
+<use href="#waves" x="115" y="28"/><use href="#waves" x="280" y="168"/><use href="#waves" x="46" y="157"/>
+<use href="#leaf" transform="translate(315 1) rotate(136)"/><use href="#leaf" transform="translate(20 232) rotate(-38)"/><use href="#leaf" transform="translate(101 255) scale(.72)"/>
+<g transform="translate(75 211) scale(.8)" id="flower"><use href="#petal" transform="rotate(0) scale(1)"/>
+<use href="#petal" transform="rotate(45) scale(1)"/>
+<use href="#petal" transform="rotate(90) scale(1)"/>
+<use href="#petal" transform="rotate(135) scale(1)"/>
+<use href="#petal" transform="rotate(180) scale(1)"/>
+<use href="#petal" transform="rotate(225) scale(1)"/>
+<use href="#petal" transform="rotate(270) scale(1)"/>
+<use href="#petal" transform="rotate(315) scale(1)"/>
+<use href="#petal" transform="rotate(382) scale(0.67)"/>
+<use href="#petal" transform="rotate(427) scale(0.67)"/>
+<use href="#petal" transform="rotate(472) scale(0.67)"/>
+<use href="#petal" transform="rotate(517) scale(0.67)"/>
+<use href="#petal" transform="rotate(562) scale(0.67)"/>
+<use href="#petal" transform="rotate(607) scale(0.67)"/>
+<use href="#petal" transform="rotate(652) scale(0.67)"/>
+<use href="#petal" transform="rotate(697) scale(0.67)"/><circle r="5.5" fill="#e8ac4f"/></g>
+<g fill="#fff4c4"><circle cx="194" cy="35" r="2"/><circle cx="174" cy="48" r="1"/><circle cx="246" cy="204" r="1.75"/><circle cx="227" cy="194" r="1"/></g>
+</svg>

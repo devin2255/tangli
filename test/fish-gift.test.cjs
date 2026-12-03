@@ -1,0 +1,54 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { gzipSync } = require("node:zlib");
+const { randomBytes } = require("node:crypto");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const { species } = require("../web/fish-species");
+const { encode, decode, readGift, saveFile, fileName } = require("../fish-gift-file");
+const fish = { name: "小满", species: "koi", scale: 1, sender: "阿青", note: "记得摸会儿鱼" };
+const pixels = new Uint8Array(378 * 168 * 4);
+
+test("all species transfer their exact paint pixels and scale, never local numbers or feeding history", () => {
+  const paint = new Uint8Array(randomBytes(pixels.length));
+  for (const { id } of species) {
+    const data = decode(encode({ ...fish, species: id, scale: 2.2, num: 42, eaten: 100 }, paint));
+    assert.deepEqual(data, { name: fish.name, species: id, scale: 2.2, pixels: paint,
+      gift: { id: data.gift.id, sender: fish.sender, note: fish.note } });
+  }
+});
+
+test("identical gifts match, including anonymous gifts, but new messages and artwork differ", () => {
+  const id = (note = "", paint = pixels) => decode(encode({ ...fish, note, sender: "" }, paint)).gift.id;
+  assert.match(id(), /^[0-9a-f]{64}$/);
+  assert.equal(id(), id("  "));
+  assert.notEqual(id(), id("生日快乐"));
+  assert.notEqual(id(), id("", pixels.slice().fill(123)));
+});
+
+test("corruption, unsupported species and unbounded input are rejected before image creation", () => {
+  const buf = encode(fish, pixels);
+  const wrap = data => Buffer.concat([Buffer.from("TangliFish\n"), gzipSync(data)]);
+  for (const bad of [buf.subarray(0, -1), Buffer.alloc(600000), wrap(Buffer.alloc(600000)), wrap("{")]) {
+    assert.throws(() => decode(bad));
+  }
+  for (const change of [{ version: 2 }, { species: "shark" }, { scale: 9 }, { scale: "1" }, { name: "" },
+    { note: "字".repeat(41) }, { sender: "\u202e" }, { paint: "data:image/svg+xml" }, { paint: "=".repeat(338688) }]) {
+    assert.throws(() => decode(wrap(JSON.stringify({ version: 1, ...fish, paint: Buffer.from(pixels).toString("base64"), ...change }))));
+  }
+  assert.throws(() => encode(fish, pixels.subarray(1)));
+});
+
+test("file saves require the chosen extension and do not overwrite on failure", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "fish-gift-"));
+  const file = path.join(dir, "小满.tanglifish");
+  t.after(async () => { await fs.unlink(file); await fs.rmdir(dir); });
+  const data = encode(fish, pixels);
+  await saveFile(file, "tanglifish", data);
+  await assert.rejects(saveFile(file, "png", data));
+  await assert.rejects(readGift(file + ".png"));
+  assert.deepEqual(await readGift(file), decode(data));
+  assert.equal(fileName("CON.txt"), "塘里的鱼");
+  assert.equal(fileName("红/白*. "), "红_白_");
+});

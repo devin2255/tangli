@@ -1227,6 +1227,8 @@ function fromPond(event) {
       !entry.window.isDestroyed() && entry.window.webContents.id === event.sender.id));
 }
 
+require("./fish-gift-window").register(fromPond, () => wallpaperOn);
+
 ipcMain.handle("wallpaper:dock-glass", (event) => {
   if (!fromPond(event) || !dockGlassLayout) return null;
   const entry = wallpaperWindows.get(dockGlassLayout.displayId);

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+  <title>塘里 · 送你一条鱼</title>
+  <link rel="stylesheet" href="fish-card.css">
+  <script defer src="fish-species.js"></script>
+  <script defer src="fish-card.js"></script>
+</head>
+<body>
+  <main>
+    <canvas id="card" width="1080" height="1440" role="img" aria-label="鱼卡预览"></canvas>
+    <section>
+      <span id="group"></span>
+      <h1 id="title">正在打开鱼卡</h1>
+      <p id="intro"></p>
+      <fieldset id="actions" disabled>
+        <div id="compose" hidden>
+          <label for="sender">署名 <small>选填</small></label>
+          <input id="sender" maxlength="12" placeholder="留空即可匿名" autocomplete="off">
+          <label for="note">留句话 <small>选填</small> <small id="count"></small></label>
+          <textarea id="note" rows="2" maxlength="40" placeholder="忙的时候，也记得摸会儿鱼。"></textarea>
+          <button id="save" class="primary">保存送鱼文件</button>
+        </div>
+        <div id="saved" hidden>
+          <div class="info file"><strong id="filename"></strong><button id="reveal">打开所在文件夹</button></div>
+          <p>请把这个文件发给朋友。对方在塘里右键水面，打开「自绘鱼 → 收鱼」即可。</p>
+          <button id="copy" class="primary">复制收鱼说明和下载链接</button>
+          <button id="edit">返回编辑</button>
+        </div>
+        <div id="receive" hidden>
+          <div class="info stats"><div>品种<strong id="species"></strong></div><div>大小<strong id="scale"></strong></div></div>
+          <p>署名和留言由送鱼人填写。收下后，可以在「自绘鱼 → 朋友送的」重看鱼卡。</p>
+          <button id="accept" class="primary"></button>
+          <button id="cancel">暂不收下</button>
+        </div>
+        <button id="picture">另存鱼卡图片 · 仅供欣赏</button>
+      </fieldset>
+      <div id="status" role="status"></div>
+    </section>
+  </main>
+</body>
+</html>

@@ -1991,6 +1991,7 @@
       name,
       custom: true,
       species: customSpecies(def),
+      gift: def.gift,
       src: def.src,
       v: customPaintVersion(def),
       scale: clamp(Number(def.scale) || 1, 0.4, 2.2),
@@ -2037,6 +2038,7 @@
       scale: f.scale,
       src: f.src,
       v: f.v,
+      gift: f.gift,
     }));
     try {
       localStorage.setItem("bitan.customs", JSON.stringify(data));
@@ -2064,7 +2066,7 @@
       const fish = fishes[i];
       if (!fish.custom) continue;
       const item = byNumber.get(fish.num);
-      if (!item || fish.src !== item.src || fish.v !== customPaintVersion(item) || fish.species !== customSpecies(item) ||
+      if (!item || fish.gift?.id !== item.gift?.id || fish.src !== item.src || fish.v !== customPaintVersion(item) || fish.species !== customSpecies(item) ||
           fish.name !== cleanName(item.name) || fish.scale !== clamp(Number(item.scale) || 1, 0.4, 2.2)) {
         if (hoverFish === fish) hoverFish = null;
         fishes.splice(i, 1);
@@ -2081,6 +2083,43 @@
       addCustom(item, false);
     }
     if (onRoster) onRoster();
+  }
+
+  let giftFocus;
+  function locateGift(id, arriving) {
+    const fish = fishes.find(f => f.custom && f.gift?.id === id);
+    if (!fish) return false;
+    if (arriving) {
+      // Start in open water close to the middle, away from plants and controls.
+      for (let i = 0; i < 100; i++) {
+        const x = W * (0.5 + (Math.random() - 0.5) * i / 150);
+        const y = H * (0.5 + (Math.random() - 0.5) * i / 150);
+        if (inWater(x, y) && !coverAt(x, y)) {
+          fish.x = x; fish.y = y;
+          break;
+        }
+      }
+    }
+    giftFocus = { fish, start: performance.now(), still: matchMedia("(prefers-reduced-motion: reduce)").matches };
+    return true;
+  }
+
+  function drawGiftFocus(ts) {
+    const { fish, start, still } = giftFocus;
+    const t = Math.max(0, (ts - start) / 1000);
+    if (t >= 4 || !fishes.includes(fish)) { giftFocus = null; return; }
+    const radius = Math.max(38, bodyPad(fish));
+    ctx.save();
+    ctx.strokeStyle = "#fff3be";
+    ctx.lineWidth = 2;
+    for (let n = 0; n < (still ? 1 : 2); n++) {
+      const phase = still ? 0 : (t / 1.6 + n / 2) % 1;
+      ctx.globalAlpha = Math.min(1, 4 - t) * (1 - phase) * 0.95;
+      ctx.beginPath();
+      ctx.arc(fish.x, fish.y, radius * (1 + phase * 0.85), 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   function removeCustom(num) {
@@ -4484,6 +4523,7 @@
     updateLeaves(dt, t);
     updateBoss(musicPlaying ? musicDt : dt, bossFormation);
     drawScene(t, dt);
+    if (giftFocus) drawGiftFocus(ts);
     window.PondDockGlass?.draw(canvas, W, H, ts, governor.profile.id);
     const overBoss = mouse.inside && performers.some((p) => p.actor.hover(mouse.x, mouse.y));
     canvas.style.cursor = overBoss ? "pointer" : "";
@@ -4543,7 +4583,7 @@
   function getCustoms() {
     return fishes.filter((f) => f.custom).map((f) => {
       if (f.sprite && !f.thumb) f.thumb = f.sprite.toDataURL("image/png");
-      return { num: f.num, name: f.name, species: f.species, src: f.thumb || f.src };
+      return { num: f.num, name: f.name, species: f.species, src: f.thumb || f.src, gift: f.gift };
     });
   }
 
@@ -4690,6 +4730,13 @@
     removeCustom,
     getRanking,
     getCustoms,
+    locateGift,
+    hasGift(id) { return fishes.some(f => f.custom && f.gift?.id === id); },
+    customPaint(num) {
+      const f = fishes.find(f => f.custom && f.num === num);
+      if (!f || !f.sprite || f.v === 1) throw new Error("鱼形还没准备好，请稍后重试");
+      return { name: f.name, species: f.species, scale: f.scale, src: f.src, gift: f.gift };
+    },
     koiClipPath,
     drawCustomFishPreview,
     whenCustomFishArtReady(species) { return speciesArt[species]?.ready || Promise.resolve(); },

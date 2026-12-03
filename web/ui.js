@@ -600,16 +600,68 @@
     composite();
   }
 
+  let giftBusy = false;
+  async function openGift(num) {
+    if (giftBusy || !window.fishGifts) return;
+    giftBusy = true;
+    const returnToEditor = !$("overlay-koi").classList.contains("hidden");
+    let located = false;
+    try {
+      const picking = num == null;
+      const fish = picking ? await fishGifts.pick() : Pond.customPaint(num);
+      if (!fish) return;
+      if (fish.error) throw new Error(fish.error);
+      const { name, species, scale, gift } = fish;
+      const mode = picking ? (Pond.hasGift(gift.id) ? "duplicate" : "receive") : gift ? "review" : "send";
+      const layer = document.createElement("canvas");
+      layer.width = 378; layer.height = 168;
+      const g = layer.getContext("2d");
+      if (picking) {
+        g.putImageData(new ImageData(new Uint8ClampedArray(fish.pixels), layer.width, layer.height), 0, 0);
+      } else {
+        const image = new Image();
+        image.src = fish.src;
+        await image.decode();
+        g.drawImage(image, 0, 0, layer.width, layer.height);
+      }
+      await Pond.whenCustomFishArtReady(species);
+      const preview = document.createElement("canvas");
+      preview.width = 756; preview.height = 336;
+      if (!Pond.drawCustomFishPreview(preview.getContext("2d"), preview, layer, species)) throw new Error("鱼形加载失败，请稍后重试");
+      const pixels = mode === "send" ? new Uint8Array(g.getImageData(0, 0, layer.width, layer.height).data.buffer) : undefined;
+      closeOverlay("overlay-koi");
+      const result = await fishGifts.preview({ mode, name, species, scale, gift, pixels, portrait: preview.toDataURL() });
+      if (result?.error) throw new Error(result.error);
+      if (result !== true || !gift) return;
+      // Another display may have changed the roster while the card was open.
+      Pond.syncCustoms(JSON.parse(localStorage.getItem("bitan.customs") || "[]"));
+      const newFish = !Pond.hasGift(gift.id);
+      if (newFish && mode !== "receive") throw new Error("这条鱼已移除，可以重新打开送鱼文件");
+      if (newFish && !Pond.addCustom({ name, species, scale, gift, v: 3, src: layer.toDataURL() })) {
+        throw new Error("保存失败，请检查本地储存空间后重新收鱼");
+      }
+      located = Pond.locateGift(gift.id, newFish);
+      toast(newFish ? name + " 游进了你的池塘" : name + " 在涟漪中央");
+    } catch (error) {
+      toast(error.message || "鱼卡打开失败，请重试", 4200);
+    } finally {
+      giftBusy = false;
+      if (returnToEditor && !located) { renderGallery(); openOverlay("overlay-koi"); }
+    }
+  }
+
   function renderGallery() {
     const box = $("gallery");
+    const received = $("gift-gallery-list");
     box.textContent = "";
+    received.textContent = "";
     const rows = Pond.getCustoms();
-    if (!rows.length) {
+    $("received-fish").hidden = !rows.some(f => f.gift);
+    if (!rows.some(f => !f.gift)) {
       const empty = document.createElement("div");
       empty.className = "empty-note";
       empty.textContent = "还没有放养自绘鱼。";
       box.appendChild(empty);
-      return;
     }
     rows.forEach((fish) => {
       const card = document.createElement("div");
@@ -627,10 +679,28 @@
       del.type = "button";
       del.textContent = "删除";
       del.addEventListener("click", () => {
-        toast(Pond.removeCustom(fish.num) ? fish.name + " 游走了" : "删除失败，请重试");
+        const cancel = document.createElement("button");
+        const confirm = document.createElement("button");
+        confirm.type = cancel.type = "button";
+        confirm.textContent = "确认删除";
+        cancel.textContent = "取消";
+        cancel.onclick = renderGallery;
+        confirm.onclick = () => {
+          toast(Pond.removeCustom(fish.num) ? fish.name + " 游走了" : "删除失败，请重试");
+        };
+        card.replaceChildren(img, name, species, confirm, cancel);
       });
-      card.append(img, name, species, del);
-      box.appendChild(card);
+      card.append(img, name, species);
+      if (window.fishGifts) {
+        const action = document.createElement("button");
+        action.type = "button";
+        action.className = "gift-action";
+        action.textContent = fish.gift ? "查看鱼卡" : "送给朋友";
+        action.addEventListener("click", () => openGift(fish.num));
+        card.append(action);
+      }
+      card.append(del);
+      (fish.gift ? received : box).appendChild(card);
     });
   }
 
@@ -808,6 +878,11 @@
     $("btn-city").addEventListener("click", () => openOverlay("overlay-city"));
     $("btn-rank").addEventListener("click", () => { renderRank(); openOverlay("overlay-rank"); });
     $("btn-koi").addEventListener("click", openCustomFish);
+    if (window.fishGifts) {
+      $("gift-pick").parentElement.hidden = false;
+      $("gift-pick").addEventListener("click", () => openGift());
+      $("gift-gallery").addEventListener("click", () => $("gallery").parentElement.scrollIntoView({ block: "start" }));
+    }
     for (const { id, name } of PondFish.species) speciesPicker.add(new Option(name, id));
     speciesPicker.addEventListener("change", showFishDraft);
     $("btn-fish").addEventListener("click", openFishSettings);
