@@ -1,5 +1,6 @@
 "use strict";
-const { gzipSync, gunzipSync } = require("node:zlib");
+const { gzipSync, gunzipSync, brotliCompress, brotliDecompressSync, constants } = require("node:zlib");
+const { promisify } = require("node:util");
 const { createHash, randomUUID } = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -27,9 +28,13 @@ function normalize(input) {
   return { version: 1, name, species: type, scale, sender, note, paint };
 }
 
-function encode(data, pixels) {
+function fromPixels(data, pixels) {
   if (!(pixels instanceof Uint8Array) || pixels.length !== bytes) invalid();
-  const fields = normalize({ ...data, version: 1, paint: Buffer.from(pixels).toString("base64") });
+  return normalize({ ...data, version: 1, paint: Buffer.from(pixels).toString("base64") });
+}
+
+function encode(data, pixels) {
+  const fields = fromPixels(data, pixels);
   return Buffer.concat([magic, gzipSync(JSON.stringify(fields))]);
 }
 
@@ -40,11 +45,48 @@ function decode(buf) {
     const raw = gunzipSync(buf.subarray(magic.length), { maxOutputLength: maxSize });
     parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
   } catch { invalid(); }
-  const data = normalize(parsed);
+  return giftFrom(normalize(parsed));
+}
+
+function giftFrom(data) {
   // Stable across renames, re-exports and gzip metadata. Not an author signature.
   const id = createHash("sha256").update(JSON.stringify(data)).digest("hex");
   return { name: data.name, species: data.species, scale: data.scale,
     pixels: new Uint8Array(Buffer.from(data.paint, "base64")), gift: { id, sender: data.sender, note: data.note } };
+}
+
+// Link v1: 12-byte checksum + Brotli(RGBA bytes | UTF-8 JSON). Avoid
+// base64 inside the compressed stream. File and link share the same gift ID.
+const prefix = "https://github.com/devin2255/tangli#fish-v1=";
+const compress = promisify(brotliCompress);
+const checksum = buf => createHash("sha256").update(buf).digest().subarray(0, 12);
+const linkLimit = 360000;
+
+async function encodeLink(data, pixels) {
+  const { paint, ...meta } = fromPixels(data, pixels);
+  const raw = Buffer.concat([pixels, Buffer.from(JSON.stringify(meta))]);
+  const payload = await compress(raw, { params: {
+    [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_LGWIN]: 18
+  } });
+  return prefix + Buffer.concat([checksum(payload), payload]).toString("base64url");
+}
+
+// Only extract our own fragment. Never request a URL or open clipboard content.
+function decodeLink(message) {
+  if (typeof message !== "string" || message.length > linkLimit) throw new Error("请只复制一条完整的送鱼链接");
+  const parts = message.split(/[^\x21-\x7e]+/);
+  const links = parts.filter(s => s.startsWith(prefix));
+  if (!links.length) throw new Error("没找到送鱼链接，请复制朋友的完整消息后再试");
+  if (links.length !== 1) throw new Error("一次只能收一条鱼，请只复制一条链接");
+  const token = links[0].slice(prefix.length);
+  try {
+    const packed = Buffer.from(token, "base64url"), payload = packed.subarray(12);
+    if (packed.toString("base64url") !== token || !packed.subarray(0, 12).equals(checksum(payload))) invalid();
+    const raw = brotliDecompressSync(payload, { maxOutputLength: bytes + 1024 });
+    const meta = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw.subarray(bytes)));
+    if (meta.version !== 1) invalid();
+    return giftFrom(fromPixels(meta, raw.subarray(0, bytes)));
+  } catch { throw new Error("送鱼链接不完整或已损坏，请重新复制整条消息，或请朋友改发送鱼文件"); }
 }
 
 async function readGift(file) {
@@ -78,4 +120,4 @@ async function saveFile(file, ext, buf) {
     await fs.rename(tmp, file);
   } finally { await fs.unlink(tmp).catch(() => {}); }
 }
-module.exports = { encode, decode, readGift, saveFile, fileName };
+module.exports = { encode, decode, encodeLink, decodeLink, readGift, saveFile, fileName };

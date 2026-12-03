@@ -42,6 +42,7 @@ app.whenReady().then(async () => {
   let desktop = false, file, copied, revealed;
   shell.showItemInFolder = file => { revealed = file; };
   clipboard.writeText = text => { copied = text; };
+  clipboard.readText = () => copied;
   require(path.join(root, "fish-gift-window")).register(e => ponds.has(BrowserWindow.fromWebContents(e.sender)), () => desktop);
   dialog.showSaveDialog = async (_w, opts) => ({ filePath: path.join(out, opts.defaultPath) });
   dialog.showOpenDialog = async () => ({ filePaths: [file] });
@@ -79,6 +80,15 @@ app.whenReady().then(async () => {
       await click(c, "#picture");
       await waitFor(c, 'document.getElementById("status").textContent.includes("已保存")');
     }
+    await click(c, "#link");
+    await waitFor(c, '!document.getElementById("linked").hidden');
+    const message = copied;
+    assert.match(message, /#fish-v1=/);
+    if (!i) {
+      fs.writeFileSync(path.join(out, "小满的送鱼链接.txt"), message);
+      await sleep(240);
+      fs.writeFileSync(path.join(out, "linked.png"), (await c.webContents.capturePage()).toPNG());
+    }
     await click(c, "#save");
     await waitFor(c, '!document.getElementById("saved").hidden');
     if (!i) {
@@ -94,6 +104,10 @@ app.whenReady().then(async () => {
     await click(receiver, "#btn-koi");
     if (!i) {
       fs.copyFileSync(file, path.join(out, "锦鲤小满.tanglifish"));
+      copied = message.slice(0, -1);
+      await click(receiver, "#gift-paste");
+      await waitFor(receiver, 'document.getElementById("toast").textContent.includes("不完整")');
+      assert.deepEqual(await roster(receiver), []);
       c = await card(receiver, "#gift-pick");
       await finish(c, false);
       assert.deepEqual(await roster(receiver), []);
@@ -102,7 +116,8 @@ app.whenReady().then(async () => {
       assert.equal(await js(receiver, "Pond.getCustoms().length"), 0);
       await js(receiver, "Storage.prototype.setItem=window.original;void 0");
     }
-    c = await card(receiver, "#gift-pick");
+    copied = message;
+    c = await card(receiver, "#gift-paste");
     if (!i) {
       await sleep(240);
       fs.writeFileSync(path.join(out, "receive.png"), (await c.webContents.capturePage()).toPNG());
@@ -118,6 +133,11 @@ app.whenReady().then(async () => {
     assert.equal(last.scale, 1.15);
     assert.equal(last.src, before.at(-1).src);
     assert.equal(last.gift.sender, "阿青");
+    await click(receiver, "#btn-koi");
+    c = await card(receiver, "#gift-pick");
+    assert.match(await js(c, "intro.textContent"), /已经收下/);
+    await finish(c, false);
+    assert.equal((await roster(receiver)).length, i + 1);
     console.log("PASS", id);
   }
   await receiver.loadFile(path.join(root, "web/index.html"));

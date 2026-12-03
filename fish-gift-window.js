@@ -35,6 +35,10 @@ function register(fromPond, onDesktop) {
     active.win.focus();
     return true;
   }
+  handle("paste", pond, () => {
+    if (focusExisting()) return null;
+    return files.decodeLink(clipboard.readText());
+  });
   handle("pick", pond, async (event) => {
     if (focusExisting()) return null;
     const options = { title: "收鱼 · 选择朋友发来的送鱼文件", properties: ["openFile"], filters: [giftFilter] };
@@ -99,6 +103,14 @@ function register(fromPond, onDesktop) {
     if (data.mode !== "send") throw new Error("请选择自己画的鱼");
     return save(giftFilter, files.encode({ ...data, sender, note }, data.pixels));
   });
+  handle("link", card, async (_event, sender, note) => {
+    const session = active, { data } = session;
+    if (data.mode !== "send") throw new Error("请选择自己画的鱼");
+    const link = await files.encodeLink({ ...data, sender, note }, data.pixels);
+    if (active !== session) return null;
+    clipboard.writeText("送你一条我画的鱼！复制整条消息，在塘里右键水面 → 自绘鱼 → 收鱼 → 粘贴链接。\n" + link);
+    return link.length;
+  });
   handle("picture", card, (_event, png) => {
     if (typeof png !== "string" || !png.startsWith(pngPrefix) || png.length > 9000000) throw new Error("鱼卡图片生成失败");
     const bytes = Buffer.from(png.slice(pngPrefix.length), "base64");
@@ -106,7 +118,7 @@ function register(fromPond, onDesktop) {
     return save({ name: "鱼卡图片", extensions: ["png"] }, bytes);
   });
   handle("copy", card, () => {
-    clipboard.writeText("送你一条我画的鱼！把 .tanglifish 文件存到电脑，用支持收鱼的《塘里》右键水面 → 自绘鱼 → 收鱼，选中文件，点击「放进我的池塘」。\n官方下载 https://github.com/devin2255/tangli/releases/latest");
+    clipboard.writeText("送你一条我画的鱼！把 .tanglifish 文件存到电脑，在塘里右键水面 → 自绘鱼 → 收鱼 → 选文件。\n官方下载 https://github.com/devin2255/tangli/releases/latest");
     return true;
   });
   ipcMain.on("fish-gift:done", (event, accept) => {

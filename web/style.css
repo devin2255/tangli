@@ -479,8 +479,12 @@ input[type="range"] { width: 100%; accent-color: var(--teal); }
 .g-card .g-name { color: #f6f3ea; font-size: 12px; padding: 4px 4px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .g-card .g-species { color: #bbd7ca; font-size: 11px; margin-top: 2px; }
 .g-card button { margin: 4px 0 6px; color: #31423c; font-size: 12px; }
-.gift-entry:not([hidden]) { display: flex; gap: 8px; margin: 12px 0; }
+.gift-entry:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 12px 0; }
+.gift-entry [role=group] { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; font-size: 13px; }
 .gift-entry button, .g-card .gift-action { border: 1px solid #b7d1c4; background: #e2efe2; color: #184d45; padding: 6px 12px; border-radius: 20px; }
+.gift-entry button { font-size: 13px; }
+#gift-paste { background: #16584d; border-color: #16584d; color: white; }
+#gift-gallery { background: transparent; border: 0; padding-right: 0; }
 .g-card .gift-action { display: block; margin: 7px auto 0; }
 .g-card .gift-action + button { border: 0; color: #d8e5df; background: transparent; }
 #received-fish .gallery-title { margin: 12px 0 6px; }

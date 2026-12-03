@@ -84,13 +84,15 @@ async function initialize() {
     el("count").textContent = note.value.length + " / 40";
   }
   function page(id, title, intro) {
-    for (const key of ["compose", "saved", "receive"]) el(key).hidden = key !== id;
+    for (const key of ["compose", "linked", "saved", "receive"]) el(key).hidden = key !== id;
+    el("edit").hidden = id !== "linked" && id !== "saved";
+    el("save").hidden = id !== "compose" && id !== "linked";
     el("title").textContent = title;
     el("intro").textContent = intro;
     statusText("");
   }
   function edit() {
-    page("compose", "送你一条鱼", "这条鱼会留在你的池塘。朋友收下后，也能养一条花纹相同的" + type + "。");
+    page("compose", "送你一条鱼", "原鱼会留在你的池塘。拿到链接的人都能看到花纹和留言，也能收下这条鱼。");
   }
   async function perform(fn, complete) {
     el("actions").disabled = true;
@@ -117,13 +119,21 @@ async function initialize() {
   sender.oninput = note.oninput = render;
   render();
   el("edit").onclick = edit;
+  el("again").onclick = el("link").onclick = () => perform(() => fishCard.link(clean(sender.value), clean(note.value)), length => {
+    const again = !el("linked").hidden;
+    page("linked", "送鱼链接已复制", "直接粘贴发给朋友就好，不用另发文件。");
+    el("link-length").classList.toggle("long", length > 4000);
+    el("link-length").textContent = "画稿存在链接里，共 " + length.toLocaleString() +
+      " 个字符。聊天软件若截断消息，可以改发下方的送鱼文件。";
+    if (again) statusText("已重新复制");
+  });
   el("save").onclick = () => perform(() => fishCard.save(clean(sender.value), clean(note.value)), file => {
-    page("saved", "可以发给朋友了", "收鱼需要原文件，鱼卡图片不能放养。");
+    page("saved", "送鱼文件已保存", "用文件收鱼时，请发送原文件。");
     el("filename").textContent = file;
   });
   el("copy").onclick = () => perform(fishCard.copy, () => statusText("已复制，发给朋友即可"));
   el("reveal").onclick = () => perform(fishCard.reveal, () => {});
-  el("picture").onclick = () => perform(() => fishCard.picture(card.toDataURL()), () => statusText("已保存鱼卡图片"));
+  el("picture").onclick = () => perform(() => fishCard.picture(card.toDataURL()), () => statusText("已保存图片。收鱼请发链接或送鱼文件"));
   el("accept").onclick = () => {
     el("actions").disabled = true;
     document.querySelector("main").classList.add("leaving");

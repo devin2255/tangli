@@ -147,7 +147,11 @@
       <button class="x" type="button" data-close="overlay-koi" aria-label="关闭">×</button>
       <h2 id="koi-title">画一条自己的鱼</h2>
       <div class="gift-entry" hidden>
-        <button id="gift-pick" type="button">收鱼</button>
+        <div role="group" aria-label="收鱼">
+          <strong>收鱼</strong>
+          <button id="gift-paste" type="button" title="从剪贴板读取送鱼链接并预览">粘贴链接</button>
+          <button id="gift-pick" type="button">选文件</button>
+        </div>
         <button id="gift-gallery" type="button">我的鱼 · 送给朋友 ↓</button>
       </div>
       <label class="custom-fish-picker" for="custom-fish-species">品种 <select id="custom-fish-species"></select></label>
@@ -203,6 +207,6 @@
   <script src="pond.js?v=gifts1"></script>
   <script src="china-cities.js?v=1"></script>
   <script src="journal.js"></script>
-  <script src="ui.js?v=gifts1"></script>
+  <script src="ui.js?v=gifts2"></script>
 </body>
 </html>

@@ -1,12 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { gzipSync } = require("node:zlib");
-const { randomBytes } = require("node:crypto");
+const { gzipSync, brotliCompressSync } = require("node:zlib");
+const { randomBytes, createHash } = require("node:crypto");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { species } = require("../web/fish-species");
-const { encode, decode, readGift, saveFile, fileName } = require("../fish-gift-file");
+const { encode, decode, encodeLink, decodeLink, readGift, saveFile, fileName } = require("../fish-gift-file");
 const fish = { name: "小满", species: "koi", scale: 1, sender: "阿青", note: "记得摸会儿鱼" };
 const pixels = new Uint8Array(378 * 168 * 4);
 
@@ -51,4 +51,36 @@ test("file saves require the chosen extension and do not overwrite on failure", 
   assert.deepEqual(await readGift(file), decode(data));
   assert.equal(fileName("CON.txt"), "塘里的鱼");
   assert.equal(fileName("红/白*. "), "红_白_");
+});
+
+test("a share message or bare link transfers the same gift as the original file", async () => {
+  for (const { id } of species) {
+    const data = { ...fish, species: id, note: "生日快乐 🐟", eaten: 20 };
+    const link = await encodeLink(data, pixels);
+    assert.equal(new URL(link).search, "");
+    assert.deepEqual(decodeLink("送你一条鱼！\r\n" + link + "。"), decode(encode(data, pixels)));
+    assert.deepEqual(decodeLink(link), decode(encode(data, pixels)));
+  }
+  const paint = new Uint8Array(randomBytes(pixels.length));
+  const crowded = { ...fish, name: "锦".repeat(14), sender: "鲤".repeat(12), note: "鱼".repeat(40) };
+  assert.deepEqual(decodeLink(await encodeLink(crowded, paint)), decode(encode(crowded, paint)));
+});
+
+test("reject missing, corrupted, ambiguous and unrelated links, without network access", async () => {
+  const link = await encodeLink(fish, pixels);
+  for (const bad of ["", "x".repeat(360001), link.slice(0, -1), link.replace("v1=", "v1=A"),
+    link + "=", link + "\n" + link, link.replace("github.com", "example.org"),
+    "https://example.org/?" + link, "https://github.com/devin2255/tangli/releases/latest"]) {
+    assert.throws(() => decodeLink(bad));
+  }
+});
+
+test("even correctly checksummed links enforce decoded size, text limits and species", () => {
+  for (const fields of [{ note: "abc".repeat(1000) }, { note: "\u202e" }, { species: "other" }, { scale: 0 }]) {
+    const meta = Buffer.from(JSON.stringify({ ...fish, version: 1, ...fields }));
+    const payload = brotliCompressSync(Buffer.concat([pixels, meta]));
+    const hash = createHash("sha256").update(payload).digest().subarray(0, 12);
+    const link = "https://github.com/devin2255/tangli#fish-v1=" + Buffer.concat([hash, payload]).toString("base64url");
+    assert.throws(() => decodeLink(link));
+  }
 });

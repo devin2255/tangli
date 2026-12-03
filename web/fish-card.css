@@ -28,6 +28,10 @@ button.primary:hover { background: #237363; }
 .stats div+div { border-left: 1px solid #cbd6c4; padding-left: 24px; }
 .stats strong { display: block; margin-top: 6px; color: #173f39; font-size: 16px; }
 #status { font-size: 13px; text-align: center; min-height: 20px; color: #7a5127; overflow-wrap: anywhere; }
+.extras { display: flex; }
+.extras button { font-size: 14px; }
+#link-length { font-size: 14px; }
+#link-length.long { color: #86451d; }
 @media(max-height:490px), (max-width:710px) {
   main { grid-template-columns: minmax(0,270px) minmax(0,330px); padding: 14px; gap: 24px; }
   body { font-size: 13px; }

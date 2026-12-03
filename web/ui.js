@@ -601,14 +601,14 @@
   }
 
   let giftBusy = false;
-  async function openGift(num) {
+  async function openGift(num, paste = false) {
     if (giftBusy || !window.fishGifts) return;
     giftBusy = true;
     const returnToEditor = !$("overlay-koi").classList.contains("hidden");
     let located = false;
     try {
       const picking = num == null;
-      const fish = picking ? await fishGifts.pick() : Pond.customPaint(num);
+      const fish = picking ? await (paste ? fishGifts.paste() : fishGifts.pick()) : Pond.customPaint(num);
       if (!fish) return;
       if (fish.error) throw new Error(fish.error);
       const { name, species, scale, gift } = fish;
@@ -879,7 +879,8 @@
     $("btn-rank").addEventListener("click", () => { renderRank(); openOverlay("overlay-rank"); });
     $("btn-koi").addEventListener("click", openCustomFish);
     if (window.fishGifts) {
-      $("gift-pick").parentElement.hidden = false;
+      $("gift-pick").closest(".gift-entry").hidden = false;
+      $("gift-paste").addEventListener("click", () => openGift(null, true));
       $("gift-pick").addEventListener("click", () => openGift());
       $("gift-gallery").addEventListener("click", () => $("gallery").parentElement.scrollIntoView({ block: "start" }));
     }

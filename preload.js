@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld("wallpaper", {
 
 contextBridge.exposeInMainWorld("fishGifts", {
   pick: () => ipcRenderer.invoke("fish-gift:pick"),
+  paste: () => ipcRenderer.invoke("fish-gift:paste"),
   preview: (data) => ipcRenderer.invoke("fish-gift:preview", data),
 });
 
