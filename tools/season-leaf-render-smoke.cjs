@@ -38,7 +38,7 @@ const source = fs.readFileSync(path.join(web, "pond.js"), "utf8");
 const marker = "  window.Pond = {";
 if (!source.includes(marker)) throw new Error("Cannot instrument the leaf renderer");
 fs.writeFileSync(path.join(temp, "pond.js"), source.replace(marker, hook + marker));
-const scripts = ["seasons.js", "fish-species.js", "fish-motion.js", "performance-governor.js", "boss-activity.js",
+const scripts = ["seasons.js", "fish-species.js", "fish-art.js", "fish-motion.js", "performance-governor.js", "boss-activity.js",
   "boss-dance.js", "boss-dance-rig.js", "pond-performance.js", "boss-character.js"];
 const html = "<!doctype html><meta charset=utf-8><base href=" + JSON.stringify(pathToFileURL(web + path.sep).href) + ">" +
   scripts.map((name) => `<script src=${JSON.stringify(name)}></script>`).join("") +

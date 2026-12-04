@@ -1,31 +1,22 @@
 "use strict";
-const { gzipSync, gunzipSync, brotliCompress, brotliDecompressSync, constants } = require("node:zlib");
+const { gzip, gzipSync, gunzipSync, brotliDecompressSync } = require("node:zlib");
 const { promisify } = require("node:util");
 const { createHash, randomUUID } = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { species } = require("./web/fish-species");
+const { bytes, rawLimit, linkLimit, prefix, field, metadata, unpack } = require("./web/gift-link");
 
 // Wire v1 carries only a fixed-size, unpremultiplied RGBA paint layer.
 // Never ask the renderer to decode an image, URL or dimensions from the file.
-const bytes = 378 * 168 * 4;
 const maxSize = 512 * 1024;
 const magic = Buffer.from("TangliFish\n");
 const invalid = () => { throw new Error("送鱼文件已损坏或格式不正确，请重新获取原文件"); };
 
-function field(s, max) {
-  if (typeof s !== "string" || s.length > max || /[\x00-\x1f\x7f-\x9f\u2028-\u202e\u2066-\u2069]/.test(s)) invalid();
-  return s.trim();
-}
-
 function normalize(input) {
   if (!input || input.version !== 1) throw new Error("不支持这份送鱼文件的版本，请检查塘里更新");
-  const { species: type, scale, paint } = input;
-  const name = field(input.name, 14), sender = field(input.sender, 12), note = field(input.note, 40);
-  if (!name || /[<>]/.test(name) || !species.some(s => s.id === type) ||
-      !Number.isFinite(scale) || scale < 0.4 || scale > 2.2 ||
-      typeof paint !== "string" || paint.length !== bytes / 3 * 4 || /[^A-Za-z0-9+/]/.test(paint)) invalid();
-  return { version: 1, name, species: type, scale, sender, note, paint };
+  const { paint } = input;
+  if (typeof paint !== "string" || paint.length !== bytes / 3 * 4 || /[^A-Za-z0-9+/]/.test(paint)) invalid();
+  return { version: 1, ...metadata(input), paint };
 }
 
 function fromPixels(data, pixels) {
@@ -57,17 +48,29 @@ function giftFrom(data) {
 
 // Link v1: 12-byte checksum + Brotli(RGBA bytes | UTF-8 JSON). Avoid
 // base64 inside the compressed stream. File and link share the same gift ID.
-const prefix = "https://github.com/devin2255/tangli#fish-v1=";
-const compress = promisify(brotliCompress);
+const legacy = "https://github.com/devin2255/tangli#fish-v1=";
+const compress = promisify(gzip);
 const checksum = buf => createHash("sha256").update(buf).digest().subarray(0, 12);
-const linkLimit = 360000;
+
+function packPaint(pixels) {
+  if (!(pixels instanceof Uint8Array) || pixels.length !== bytes) invalid();
+  const paint = Buffer.from(pixels), lengths = Buffer.alloc(bytes / 2), colors = Buffer.alloc(bytes);
+  let runs = 0;
+  for (let i = 0; i < bytes;) {
+    if (6 * (runs + 1) > bytes) return Buffer.concat([Buffer.alloc(2), paint]);
+    const color = paint.readUInt32LE(i), start = i;
+    do { i += 4; } while (i < bytes && paint.readUInt32LE(i) === color);
+    lengths.writeUInt16LE((i - start) / 4, 2 * runs);
+    colors.writeUInt32LE(color, 4 * runs++);
+  }
+  const count = Buffer.alloc(2);
+  count.writeUInt16LE(runs);
+  return Buffer.concat([count, lengths.subarray(0, 2 * runs), colors.subarray(0, 4 * runs)]);
+}
 
 async function encodeLink(data, pixels) {
-  const { paint, ...meta } = fromPixels(data, pixels);
-  const raw = Buffer.concat([pixels, Buffer.from(JSON.stringify(meta))]);
-  const payload = await compress(raw, { params: {
-    [constants.BROTLI_PARAM_QUALITY]: 11, [constants.BROTLI_PARAM_LGWIN]: 18
-  } });
+  const raw = Buffer.concat([packPaint(pixels), Buffer.from(JSON.stringify(metadata(data)))]);
+  const payload = await compress(raw, { level: 9 });
   return prefix + Buffer.concat([checksum(payload), payload]).toString("base64url");
 }
 
@@ -75,13 +78,18 @@ async function encodeLink(data, pixels) {
 function decodeLink(message) {
   if (typeof message !== "string" || message.length > linkLimit) throw new Error("请只复制一条完整的送鱼链接");
   const parts = message.split(/[^\x21-\x7e]+/);
-  const links = parts.filter(s => s.startsWith(prefix));
+  const links = parts.filter(s => s.startsWith(prefix) || s.startsWith(legacy));
   if (!links.length) throw new Error("没找到送鱼链接，请复制朋友的完整消息后再试");
   if (links.length !== 1) throw new Error("一次只能收一条鱼，请只复制一条链接");
-  const token = links[0].slice(prefix.length);
+  const current = links[0].startsWith(prefix);
+  const token = links[0].slice(current ? prefix.length : legacy.length);
   try {
     const packed = Buffer.from(token, "base64url"), payload = packed.subarray(12);
     if (packed.toString("base64url") !== token || !packed.subarray(0, 12).equals(checksum(payload))) invalid();
+    if (current) {
+      const gift = unpack(gunzipSync(payload, { maxOutputLength: rawLimit }));
+      return giftFrom(fromPixels(gift, gift.pixels));
+    }
     const raw = brotliDecompressSync(payload, { maxOutputLength: bytes + 1024 });
     const meta = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw.subarray(bytes)));
     if (meta.version !== 1) invalid();

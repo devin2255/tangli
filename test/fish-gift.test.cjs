@@ -6,6 +6,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { species } = require("../web/fish-species");
+const GiftLink = require("../web/gift-link");
 const { encode, decode, encodeLink, decodeLink, readGift, saveFile, fileName } = require("../fish-gift-file");
 const fish = { name: "小满", species: "koi", scale: 1, sender: "阿青", note: "记得摸会儿鱼" };
 const pixels = new Uint8Array(378 * 168 * 4);
@@ -58,7 +59,10 @@ test("a share message or bare link transfers the same gift as the original file"
     const data = { ...fish, species: id, note: "生日快乐 🐟", eaten: 20 };
     const link = await encodeLink(data, pixels);
     assert.equal(new URL(link).search, "");
-    assert.deepEqual(decodeLink("送你一条鱼！\r\n" + link + "。"), decode(encode(data, pixels)));
+    const message = GiftLink.message(link);
+    assert.deepEqual(message.match(/https?:\/\/\S+/g), [link, GiftLink.download]);
+    assert.deepEqual(decodeLink(message), decode(encode(data, pixels)));
+    assert.deepEqual(decodeLink(GiftLink.download + "\r\n" + link + "。"), decode(encode(data, pixels)));
     assert.deepEqual(decodeLink(link), decode(encode(data, pixels)));
   }
   const paint = new Uint8Array(randomBytes(pixels.length));
@@ -68,10 +72,24 @@ test("a share message or bare link transfers the same gift as the original file"
 
 test("reject missing, corrupted, ambiguous and unrelated links, without network access", async () => {
   const link = await encodeLink(fish, pixels);
-  for (const bad of ["", "x".repeat(360001), link.slice(0, -1), link.replace("v1=", "v1=A"),
-    link + "=", link + "\n" + link, link.replace("github.com", "example.org"),
+  for (const bad of ["", GiftLink.download, "x".repeat(360001), link.slice(0, -1), link.replace("v2=", "v2=A"),
+    link + "=", link + "\n" + link, link.replace(GiftLink.origin, "https://example.org"),
     "https://example.org/?" + link, "https://github.com/devin2255/tangli/releases/latest"]) {
     assert.throws(() => decodeLink(bad));
+  }
+});
+
+test("v1 links keep their gift identity and v2 rejects malformed paint runs", () => {
+  const meta = Buffer.from(JSON.stringify({ ...fish, version: 1 }));
+  const payload = brotliCompressSync(Buffer.concat([pixels, meta]));
+  const hash = createHash("sha256").update(payload).digest().subarray(0, 12);
+  const old = "https://github.com/devin2255/tangli#fish-v1=" + Buffer.concat([hash, payload]).toString("base64url");
+  assert.deepEqual(decodeLink(old), decode(encode(fish, pixels)));
+  for (const run of [0, 1, 65535]) {
+    const header = Buffer.alloc(8);
+    header.writeUInt16LE(1);
+    header.writeUInt16LE(run, 2);
+    assert.throws(() => GiftLink.unpack(Buffer.concat([header, meta])));
   }
 });
 

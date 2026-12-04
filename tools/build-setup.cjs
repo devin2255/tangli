@@ -8,7 +8,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { NsisTargetOptions, NSIS_PATH } = require("app-builder-lib/out/targets/nsis/nsisUtil");
 
-async function buildSetup(portable, output, version) {
+async function buildSetup(portable, output, version, giftPreview = false) {
   if (process.platform !== "win32") throw new Error("Windows 安装包必须在 Windows 上构建");
   if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(String(version || ""))) throw new Error("安装包版本无效");
   portable = path.resolve(portable);
@@ -22,6 +22,7 @@ async function buildSetup(portable, output, version) {
   const nsis = await NSIS_PATH();
   const compiler = path.join(nsis, "Bin", "makensis.exe");
   const args = ["/V2", "/WX", "/INPUTCHARSET", "UTF8", "/OUTPUTCHARSET", "UTF8",
+    ...(giftPreview ? ["/DTANGLI_GIFT_PREVIEW"] : []),
     "/DTANGLI_PORTABLE=" + portable, "/DTANGLI_SETUP=" + output,
     "/DTANGLI_ICON=" + icon, "/DTANGLI_VERSION=" + version, script];
   const result = spawnSync(compiler, args, { cwd: root, env: { ...process.env, NSISDIR: nsis },

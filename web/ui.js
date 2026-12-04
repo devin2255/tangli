@@ -628,11 +628,13 @@
       const preview = document.createElement("canvas");
       preview.width = 756; preview.height = 336;
       if (!Pond.drawCustomFishPreview(preview.getContext("2d"), preview, layer, species)) throw new Error("鱼形加载失败，请稍后重试");
-      const pixels = mode === "send" ? new Uint8Array(g.getImageData(0, 0, layer.width, layer.height).data.buffer) : undefined;
       closeOverlay("overlay-koi");
-      const result = await fishGifts.preview({ mode, name, species, scale, gift, pixels, portrait: preview.toDataURL() });
-      if (result?.error) throw new Error(result.error);
-      if (result !== true || !gift) return;
+      if (paste !== "accept") {
+        const pixels = mode === "send" ? new Uint8Array(g.getImageData(0, 0, layer.width, layer.height).data.buffer) : undefined;
+        const result = await fishGifts.preview({ mode, name, species, scale, gift, pixels, portrait: preview.toDataURL() });
+        if (result?.error) throw new Error(result.error);
+        if (result !== true || !gift) return;
+      }
       // Another display may have changed the roster while the card was open.
       Pond.syncCustoms(JSON.parse(localStorage.getItem("bitan.customs") || "[]"));
       const newFish = !Pond.hasGift(gift.id);
@@ -641,7 +643,7 @@
         throw new Error("保存失败，请检查本地储存空间后重新收鱼");
       }
       located = Pond.locateGift(gift.id, newFish);
-      toast(newFish ? name + " 游进了你的池塘" : name + " 在涟漪中央");
+      toast(newFish ? name + " 游进了你的池塘" : (mode === "duplicate" ? "已经收过啦，" : "") + name + " 在涟漪中央");
     } catch (error) {
       toast(error.message || "鱼卡打开失败，请重试", 4200);
     } finally {
@@ -880,7 +882,8 @@
     $("btn-koi").addEventListener("click", openCustomFish);
     if (window.fishGifts) {
       $("gift-pick").closest(".gift-entry").hidden = false;
-      $("gift-paste").addEventListener("click", () => openGift(null, true));
+      $("gift-paste").addEventListener("click", () => openGift(null, "accept"));
+      $("gift-preview").addEventListener("click", () => openGift(null, "preview"));
       $("gift-pick").addEventListener("click", () => openGift());
       $("gift-gallery").addEventListener("click", () => $("gallery").parentElement.scrollIntoView({ block: "start" }));
     }

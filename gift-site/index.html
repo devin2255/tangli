@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>送你一条鱼 · 塘里</title>
+  <link rel="stylesheet" href="page.css">
+  <script src="fish-species.js" defer></script>
+  <script src="fish-art.js" defer></script>
+  <script src="fish-motion.js" defer></script>
+  <script src="fish-card-art.js" defer></script>
+  <script src="gift-link.js" defer></script>
+  <script src="page.js" defer></script>
+</head>
+<body>
+  <main>
+    <div id="paper" hidden>
+      <canvas id="art" width="1080" height="1440" role="img"></canvas>
+      <canvas id="swim" width="720" height="500" aria-hidden="true"></canvas>
+    </div>
+    <section>
+      <header>塘里 <span>桌面鱼塘</span></header>
+      <h1 id="title">正在打开鱼卡</h1>
+      <p id="description"></p>
+      <div id="steps" hidden>
+        <button id="copy">复制鱼卡链接</button>
+        <a id="download" download>下载塘里 <span>Windows x64</span></a>
+        <p>打开塘里，右键水面 → 自绘鱼 → 收鱼，点<strong>「粘贴并收下」</strong>。直接复制朋友发来的整条消息也可以。</p>
+      </div>
+      <div id="feedback" role="status"></div>
+      <footer>本机验收 · 画稿在浏览器里还原</footer>
+    </section>
+  </main>
+</body>
+</html>

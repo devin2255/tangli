@@ -15,7 +15,9 @@ const { createDock } = require("./dock/controller");
 
 app.setName("塘里");
 const testUserData = process.env.TANGLI_TEST_MODE === "1" && process.env.TANGLI_TEST_USER_DATA;
-app.setPath("userData", testUserData && path.isAbsolute(testUserData) ? path.resolve(testUserData) : path.join(app.getPath("appData"), "bitan-pond"));
+const localPreview = require("./package.json").localGiftPreview === true;
+app.setPath("userData", testUserData && path.isAbsolute(testUserData) ? path.resolve(testUserData) :
+  path.join(app.getPath("appData"), localPreview ? "tangli-gift-preview" : "bitan-pond"));
 app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion");
 
 let win = null;
@@ -352,7 +354,7 @@ function portableExecutable() {
 }
 
 function loginMenuItem() {
-  if (!app.isPackaged || process.platform !== "win32") return null;
+  if (localPreview || !app.isPackaged || process.platform !== "win32") return null;
   const executable = process.env.PORTABLE_EXECUTABLE_FILE ? portableExecutable() : process.execPath;
   if (!executable) return null;
   // Electron 33 uses this path verbatim when building the Windows Run command.
@@ -501,6 +503,10 @@ function updatePromptDetail(notes, portable) {
 }
 
 async function checkUpdates(interactive = false) {
+  if (localPreview) {
+    if (interactive) await dialog.showMessageBox({ message: "鱼卡验收版使用独立数据，暂不检查正式版更新。" });
+    return;
+  }
   if (updatePhase === "ready") { if (interactive) await offerInstall(); return; }
   if (["prompting", "confirming"].includes(updatePhase)) return;
   if (["checking", "downloading", "installing"].includes(updatePhase)) {
@@ -1325,7 +1331,7 @@ app.whenReady().then(() => {
   screen.on("display-metrics-changed", scheduleDisplayRefresh);
   trayMonitor = setInterval(ensureTray, 30000);
   createWindow();
-  if (app.isPackaged) {
+  if (app.isPackaged && !localPreview) {
     updateStartupTimer = setTimeout(() => checkUpdates(false), 20000);
     updateInterval = setInterval(() => checkUpdates(false), 6 * 60 * 60 * 1000);
   }

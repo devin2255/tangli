@@ -3,10 +3,15 @@ Unicode True
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 
-Name "塘里"
 OutFile "${TANGLI_SETUP}"
+!ifdef TANGLI_GIFT_PREVIEW
+Name "塘里 · 鱼卡验收版"
+InstallDir "$LOCALAPPDATA\Programs\TangliGiftPreview"
+!else
+Name "塘里"
 InstallDir "$LOCALAPPDATA\Programs\Tangli"
 InstallDirRegKey HKCU "Software\TangliDesktopPond" "InstallDir"
+!endif
 RequestExecutionLevel user
 SetCompress off
 ShowInstDetails show
@@ -18,7 +23,9 @@ ShowUninstDetails show
 !define MUI_FINISHPAGE_RUN "$INSTDIR\塘里.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "启动塘里"
 !insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_DIRECTORY
+!ifndef TANGLI_GIFT_PREVIEW
+  !insertmacro MUI_PAGE_DIRECTORY
+!endif
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
@@ -35,6 +42,11 @@ Var TestParent
   StrCpy $ProgramsPath "$SMPROGRAMS\塘里"
   StrCpy $RegistryKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\TangliDesktopPond"
   StrCpy $ProductKey "Software\TangliDesktopPond"
+  !ifdef TANGLI_GIFT_PREVIEW
+  StrCpy $ProgramsPath "$SMPROGRAMS\塘里鱼卡验收版"
+  StrCpy $RegistryKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\TangliGiftPreview"
+  StrCpy $ProductKey "Software\TangliGiftPreview"
+  !endif
   StrCpy $TestParent ""
   ; Smoke tests use a private shortcut directory and registry key.
   ${GetParameters} $R0
@@ -112,7 +124,11 @@ Section "塘里"
     Abort
   ${EndIf}
   WriteRegStr HKCU "$ProductKey" "InstallDir" "$INSTDIR"
+  !ifdef TANGLI_GIFT_PREVIEW
+  WriteRegStr HKCU "$RegistryKey" "DisplayName" "塘里 · 鱼卡验收版"
+  !else
   WriteRegStr HKCU "$RegistryKey" "DisplayName" "塘里"
+  !endif
   WriteRegStr HKCU "$RegistryKey" "DisplayVersion" "${TANGLI_VERSION}"
   WriteRegStr HKCU "$RegistryKey" "DisplayIcon" "$INSTDIR\塘里.exe"
   WriteRegStr HKCU "$RegistryKey" "InstallLocation" "$INSTDIR"

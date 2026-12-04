@@ -3,6 +3,7 @@ const { BrowserWindow, ipcMain, dialog, screen, clipboard, shell } = require("el
 const path = require("node:path");
 const { fileURLToPath } = require("node:url");
 const files = require("./fish-gift-file");
+const GiftLink = require("./web/gift-link");
 
 const cardPath = path.join(__dirname, "web", "fish-card.html");
 const pondPath = path.join(__dirname, "web", "index.html");
@@ -108,7 +109,7 @@ function register(fromPond, onDesktop) {
     if (data.mode !== "send") throw new Error("请选择自己画的鱼");
     const link = await files.encodeLink({ ...data, sender, note }, data.pixels);
     if (active !== session) return null;
-    clipboard.writeText("送你一条我画的鱼！复制整条消息，在塘里右键水面 → 自绘鱼 → 收鱼 → 粘贴链接。\n" + link);
+    clipboard.writeText(GiftLink.message(link));
     return link.length;
   });
   handle("picture", card, (_event, png) => {
@@ -118,7 +119,7 @@ function register(fromPond, onDesktop) {
     return save({ name: "鱼卡图片", extensions: ["png"] }, bytes);
   });
   handle("copy", card, () => {
-    clipboard.writeText("送你一条我画的鱼！把 .tanglifish 文件存到电脑，在塘里右键水面 → 自绘鱼 → 收鱼 → 选文件。\n官方下载 https://github.com/devin2255/tangli/releases/latest");
+    clipboard.writeText("送你一条我画的鱼！把 .tanglifish 文件存到电脑，在塘里右键水面 → 自绘鱼 → 收鱼 → 选文件。\n下载塘里 " + GiftLink.download);
     return true;
   });
   ipcMain.on("fish-gift:done", (event, accept) => {

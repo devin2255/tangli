@@ -83,7 +83,10 @@ app.whenReady().then(async () => {
     await click(c, "#link");
     await waitFor(c, '!document.getElementById("linked").hidden');
     const message = copied;
-    assert.match(message, /#fish-v1=/);
+    const [url, download] = message.match(/https?:\/\/\S+/g);
+    assert.match(url, /#fish-v2=/);
+    assert.match(download, /Setup\.exe$/);
+    fs.writeFileSync(path.join(out, id + ".txt"), message);
     if (!i) {
       fs.writeFileSync(path.join(out, "小满的送鱼链接.txt"), message);
       await sleep(240);
@@ -97,14 +100,14 @@ app.whenReady().then(async () => {
       await waitFor(c, 'document.getElementById("actions").disabled === false');
     }
     await click(c, "#copy");
-    await until(() => copied?.includes("releases/latest"), "copy");
+    await until(() => copied?.includes(".tanglifish 文件") && copied.includes(download), "copy");
     await finish(c, false);
     assert.deepEqual(await roster(sender), before);
     file = path.join(out, "小满.tanglifish");
     await click(receiver, "#btn-koi");
     if (!i) {
       fs.copyFileSync(file, path.join(out, "锦鲤小满.tanglifish"));
-      copied = message.slice(0, -1);
+      copied = message.replace(url, url.slice(0, -1));
       await click(receiver, "#gift-paste");
       await waitFor(receiver, 'document.getElementById("toast").textContent.includes("不完整")');
       assert.deepEqual(await roster(receiver), []);
@@ -117,7 +120,7 @@ app.whenReady().then(async () => {
       await js(receiver, "Storage.prototype.setItem=window.original;void 0");
     }
     copied = message;
-    c = await card(receiver, "#gift-paste");
+    c = await card(receiver, "#gift-preview");
     if (!i) {
       await sleep(240);
       fs.writeFileSync(path.join(out, "receive.png"), (await c.webContents.capturePage()).toPNG());
@@ -126,13 +129,19 @@ app.whenReady().then(async () => {
       assert.ok(await js(c, "accept.getBoundingClientRect().bottom < innerHeight && document.body.scrollWidth <= innerWidth"));
     }
     assert.equal(await js(c, "accept.textContent"), "放进我的池塘");
-    await finish(c, true);
+    await finish(c, false);
+    assert.equal((await roster(receiver)).length, i);
+    await click(receiver, "#gift-paste");
     await waitFor(other, "Pond.getCustoms().length === " + (i + 1));
     const last = (await roster(receiver)).at(-1);
     assert.equal(last.species, id);
     assert.equal(last.scale, 1.15);
     assert.equal(last.src, before.at(-1).src);
     assert.equal(last.gift.sender, "阿青");
+    copied = url;
+    await click(receiver, "#btn-koi");
+    await click(receiver, "#gift-paste");
+    await waitFor(receiver, 'document.getElementById("toast").textContent.includes("已经收过")');
     await click(receiver, "#btn-koi");
     c = await card(receiver, "#gift-pick");
     assert.match(await js(c, "intro.textContent"), /已经收下/);
