@@ -57,6 +57,16 @@ function animate(fish) {
   frame(performance.now());
 }
 
+async function loadBase(item) {
+  if (!item.image) return;
+  // Use the pond's pre-rendered neutral sprite so a phone needn't fetch
+  // and downsample the megabyte-sized source texture to show one fish.
+  const sprite = new Image();
+  sprite.src = "sprite-" + item.id + ".png";
+  await sprite.decode();
+  PondFishArt.speciesArt[item.id] = { variants: [{ sprite }] };
+}
+
 async function openCard() {
   const url = location.href;
   const data = await readCard(url);
@@ -67,7 +77,7 @@ async function openCard() {
   layer.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(data.pixels), layer.width, layer.height), 0, 0);
   const art = new Image();
   art.src = "fish-card.svg";
-  await Promise.all([art.decode(), PondFishArt.load(item, true)]);
+  await Promise.all([art.decode(), loadBase(item)]);
   const fish = { ...PondFishArt.customLook(), species: item.id };
   if (!PondFishArt.buildCustomSprite(fish, layer, true)) throw new Error();
   paintCard(el("art"), art, null, data.name, item.name, data.sender, data.note);
