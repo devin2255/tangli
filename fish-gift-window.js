@@ -119,7 +119,7 @@ function register(fromPond, onDesktop) {
     return save({ name: "鱼卡图片", extensions: ["png"] }, bytes);
   });
   handle("copy", card, () => {
-    clipboard.writeText("送你一条我画的鱼！把 .tanglifish 文件存到电脑，在塘里右键水面 → 自绘鱼 → 收鱼 → 选文件。\n下载塘里 " + GiftLink.download);
+    clipboard.writeText("送你一条我画的鱼！把 .tanglifish 文件存到电脑，在塘里鱼卡验收版右键水面 → 自绘鱼 → 收鱼 → 选文件。\n塘里正式版（v1.3.0 暂不支持收鱼） " + GiftLink.download);
     return true;
   });
   ipcMain.on("fish-gift:done", (event, accept) => {

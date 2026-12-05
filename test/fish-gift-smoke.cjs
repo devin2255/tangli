@@ -71,6 +71,11 @@ app.whenReady().then(async () => {
       Pond.addCustom({name:"小满",species:"${id}",scale:1.15,v:${i ? 3 : 2},src:Pond.exportPaint(p)});
     })()`);
     await waitFor(sender, '(()=>{try{return !!Pond.customPaint(Pond.getCustoms().at(-1).num)}catch{return false}})()');
+    if (id !== "koi") {
+      // Stage the exact neutral base used at runtime (no user paint).
+      const base = await js(sender, `PondFishArt.speciesArt["${id}"].variants[0].sprite.toDataURL()`);
+      fs.writeFileSync(path.join(out, "sprite-" + id + ".png"), Buffer.from(base.split(",")[1], "base64"));
+    }
     const before = await roster(sender);
     let c = await card(sender, "#gallery .g-card:last-child .gift-action");
     await js(c, 'sender.value="阿青";note.value="忙的时候，也记得摸会儿鱼。";note.oninput()');
@@ -85,7 +90,7 @@ app.whenReady().then(async () => {
     const message = copied;
     const [url, download] = message.match(/https?:\/\/\S+/g);
     assert.match(url, /#fish-v2=/);
-    assert.match(download, /Setup\.exe$/);
+    assert.equal(download, "https://github.com/devin2255/tangli/releases/latest");
     fs.writeFileSync(path.join(out, id + ".txt"), message);
     if (!i) {
       fs.writeFileSync(path.join(out, "小满的送鱼链接.txt"), message);

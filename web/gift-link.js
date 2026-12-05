@@ -4,10 +4,12 @@
   else root.GiftLink = factory(root.PondFish);
 })(globalThis, function (fish) {
   "use strict";
-  // Local acceptance only. Keep both destinations in one place until publication.
-  const origin = "http://127.0.0.1:41873";
+  const origin = "https://devin2255.github.io/tangli";
   const prefix = origin + "/card/#fish-v2=";
-  const download = origin + "/Tangli-Fish-Card-Setup.exe";
+  const download = "https://github.com/devin2255/tangli/releases/latest";
+  const localOrigin = "http://127.0.0.1:41873";
+  const localPrefix = localOrigin + "/card/#fish-v2=";
+  const localDownload = localOrigin + "/Tangli-Fish-Card-Setup.exe";
   const width = 378, height = 168, bytes = width * height * 4;
   const rawLimit = bytes + 1024, linkLimit = 360000;
   const invalid = () => { throw new Error("鱼卡不完整或已损坏，请让朋友重新发送"); };
@@ -49,9 +51,11 @@
     return { ...meta, pixels };
   }
   function message(url) {
-    return "送你一条我画的鱼！\n查看鱼卡\n" + url +
-      "\n\n下载塘里（Windows）\n" + download +
-      "\n\n装好后复制这整条消息，右键水面 → 自绘鱼 → 收鱼 → 粘贴并收下。";
+    const local = url.startsWith(localPrefix);
+    return "送你一条我画的鱼！\n查看鱼卡（不用安装）\n" + url +
+      (local ? "\n\n下载塘里（本机验收版）\n" + localDownload :
+        "\n\n下载塘里（Windows 正式版，v1.3.0 暂不支持收鱼）\n" + download) +
+      "\n\n收鱼请用鱼卡验收版。复制这整条消息，右键水面 → 自绘鱼 → 收鱼 → 粘贴并收下。";
   }
-  return { origin, prefix, download, width, height, bytes, rawLimit, linkLimit, field, metadata, unpack, message };
+  return { origin, prefix, download, localOrigin, localPrefix, localDownload, width, height, bytes, rawLimit, linkLimit, field, metadata, unpack, message };
 });

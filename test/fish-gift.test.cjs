@@ -64,6 +64,10 @@ test("a share message or bare link transfers the same gift as the original file"
     assert.deepEqual(decodeLink(message), decode(encode(data, pixels)));
     assert.deepEqual(decodeLink(GiftLink.download + "\r\n" + link + "。"), decode(encode(data, pixels)));
     assert.deepEqual(decodeLink(link), decode(encode(data, pixels)));
+    assert.match(link, /^https:\/\/devin2255\.github\.io\/tangli\/card\/#fish-v2=/);
+    const oldLink = link.replace(GiftLink.prefix, GiftLink.localPrefix);
+    assert.deepEqual(decodeLink(oldLink), decodeLink(link));
+    assert.throws(() => decodeLink(link + "\n" + oldLink));
   }
   const paint = new Uint8Array(randomBytes(pixels.length));
   const crowded = { ...fish, name: "锦".repeat(14), sender: "鲤".repeat(12), note: "鱼".repeat(40) };

@@ -1,8 +1,9 @@
 "use strict";
 const el = id => document.getElementById(id);
 async function readCard(url) {
-  if (!url.startsWith(GiftLink.prefix) || url.length > GiftLink.linkLimit) throw new Error();
-  const token = url.slice(GiftLink.prefix.length);
+  const prefix = [GiftLink.prefix, GiftLink.localPrefix].find(base => url.startsWith(base));
+  if (!prefix || url.length > GiftLink.linkLimit) throw new Error();
+  const token = url.slice(prefix.length);
   if (!/^[\w-]+$/.test(token)) throw new Error();
   const b64 = token.replace(/-/g, "+").replace(/_/g, "/");
   const bin = atob(b64);
@@ -56,6 +57,16 @@ function animate(fish) {
   frame(performance.now());
 }
 
+async function loadBase(item) {
+  if (!item.image) return;
+  // Use the pond's pre-rendered neutral sprite so a phone needn't fetch
+  // and downsample the megabyte-sized source texture to show one fish.
+  const sprite = new Image();
+  sprite.src = "sprite-" + item.id + ".png";
+  await sprite.decode();
+  PondFishArt.speciesArt[item.id] = { variants: [{ sprite }] };
+}
+
 async function openCard() {
   const url = location.href;
   const data = await readCard(url);
@@ -66,7 +77,7 @@ async function openCard() {
   layer.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(data.pixels), layer.width, layer.height), 0, 0);
   const art = new Image();
   art.src = "fish-card.svg";
-  await Promise.all([art.decode(), PondFishArt.load(item, true)]);
+  await Promise.all([art.decode(), loadBase(item)]);
   const fish = { ...PondFishArt.customLook(), species: item.id };
   if (!PondFishArt.buildCustomSprite(fish, layer, true)) throw new Error();
   paintCard(el("art"), art, null, data.name, item.name, data.sender, data.note);
@@ -74,6 +85,11 @@ async function openCard() {
   el("title").textContent = "送你一条鱼";
   el("description").textContent = "把「" + data.name + "」养在你的 Windows 桌面上。";
   el("download").href = GiftLink.download;
+  if (url.startsWith(GiftLink.localPrefix)) {
+    el("download").href = GiftLink.localDownload;
+    el("download").textContent = "下载塘里 · 本机验收版";
+    el("notice").hidden = true;
+  }
   el("copy").onclick = async () => {
     try { await navigator.clipboard.writeText(url); el("feedback").textContent = "已复制，回塘里就能收下。"; }
     catch { el("feedback").textContent = "请复制地址栏里的完整链接，或复制朋友发来的整条消息。"; }

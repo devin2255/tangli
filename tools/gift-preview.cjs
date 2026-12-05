@@ -6,31 +6,54 @@ const path = require("node:path");
 const http = require("node:http");
 const { spawn } = require("node:child_process");
 
-const assets = ["fish-species.js", "fish-art.js", "fish-motion.js", "fish-card-art.js", "fish-card.svg", "gift-link.js",
-  "fish-goldfish.png", "fish-crucian.png", "fish-grasscarp.png", "fish-ranchu.png", "fish-guppy.png", "fish-betta.png"];
+const assets = ["fish-species.js", "fish-art.js", "fish-motion.js", "fish-card-art.js", "fish-card.svg", "gift-link.js"];
+const sprites = ["goldfish", "crucian", "grasscarp", "ranchu", "guppy", "betta"].map(id => "sprite-" + id + ".png");
 const page = ["index.html", "page.css", "page.js"];
 const setup = "Tangli-Fish-Card-Setup.exe";
 const sample = "小满的送鱼消息.txt";
 
-function stage(dest) {
+function stageCard(dest) {
   const root = path.resolve(__dirname, "..");
   fs.mkdirSync(path.join(dest, "card"), { recursive: true });
-  for (const [dir, files] of [["web", assets], ["gift-site", page]]) {
+  for (const [dir, files] of [["web", assets], ["gift-site", page], ["dist/gift-test", sprites]]) {
     for (const file of files) fs.copyFileSync(path.join(root, dir, file), path.join(dest, "card", file));
   }
+  const links = require(path.join(dest, "card", "gift-link"));
+  const example = fs.readFileSync(path.join(root, "dist/gift-test/koi.txt"), "utf8")
+    .split(/\s+/).find(s => s.startsWith(links.prefix));
+  if (!example || !/^[\w-]+$/.test(example.slice(links.prefix.length))) throw new Error("Run fish-gift-smoke.cjs first");
+  return { example, links };
+}
+
+// Use an empty folder so no preview executable, profile, or test output can
+// end up in a public deployment. The landing card is the synthetic smoke fish.
+function stagePublic(dest) {
+  fs.mkdirSync(dest);
+  const { example } = stageCard(dest);
+  fs.copyFileSync(path.resolve(__dirname, "../LICENSE"), path.join(dest, "LICENSE"));
+  fs.writeFileSync(path.join(dest, ".nojekyll"), "");
+  fs.writeFileSync(path.join(dest, "index.html"),
+    `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>塘里 · 示例鱼卡</title>
+<meta http-equiv="refresh" content="0;url=${example}">
+<a href="${example}">查看示例鱼卡「小满」</a></html>\n`);
+}
+
+function stage(dest) {
+  const root = path.resolve(__dirname, "..");
+  const { example, links } = stageCard(dest);
   for (const file of [setup, "Tangli-Fish-Card.exe"]) fs.copyFileSync(path.join(root, "dist", file), path.join(dest, file));
-  fs.copyFileSync(path.join(root, "dist/gift-test/koi.txt"), path.join(dest, sample));
+  fs.writeFileSync(path.join(dest, sample), links.message(example.replace(links.prefix, links.localPrefix)));
   fs.copyFileSync(__filename, path.join(dest, "preview.cjs"));
   fs.writeFileSync(path.join(dest, "开始验收.cmd"), '@echo off\r\nchcp 65001 >nul\r\nnode "%~dp0preview.cjs"\r\nif errorlevel 1 pause\r\n');
 }
 
 function serve(dest) {
-  const { prefix, origin, download } = require(path.join(dest, "card", "gift-link"));
+  const { localPrefix: prefix, localOrigin: origin, localDownload: download } = require(path.join(dest, "card", "gift-link"));
   const addr = new URL(origin);
   if (addr.hostname !== "127.0.0.1") throw new Error("This fixture may only run on loopback");
   const url = fs.readFileSync(path.join(dest, sample), "utf8").split(/\s/).find(s => s.startsWith(prefix));
   if (!url || !/^[\w-]+$/.test(url.slice(prefix.length))) throw new Error("Missing sample card");
-  const routes = new Map([...page, ...assets].map(file => ["/card/" + file, "card/" + file]));
+  const routes = new Map([...page, ...assets, ...sprites].map(file => ["/card/" + file, "card/" + file]));
   routes.set("/card/", "card/index.html");
   routes.set("/" + setup, setup);
   const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png",
@@ -65,7 +88,7 @@ function serve(dest) {
           } catch { feedback.textContent = "请从验收目录里的「小满的送鱼消息.txt」复制。"; }
         };`);
     }
-    const file = routes.get(req.url);
+    const file = routes.get(req.url.split("?")[0]);
     if (!file) return res.writeHead(404).end();
     const target = path.join(dest, file);
     fs.stat(target, (err, stat) => {
@@ -82,7 +105,8 @@ function serve(dest) {
   return server.listen(Number(addr.port), addr.hostname);
 }
 if (require.main === module) {
-  if (process.argv[2] === "--stage") stage(path.resolve(process.argv[3]));
+  if (process.argv[2] === "--public") stagePublic(path.resolve(process.argv[3]));
+  else if (process.argv[2] === "--stage") stage(path.resolve(process.argv[3]));
   else serve(__dirname).on("listening", function () {
     const url = "http://127.0.0.1:" + this.address().port + "/";
     console.log("在本机打开 " + url + "，关闭此窗口即可结束预览。");

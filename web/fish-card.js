@@ -30,7 +30,7 @@ async function initialize() {
     statusText("");
   }
   function edit() {
-    page("compose", "送你一条鱼", "原鱼留在你的池塘。拿到链接的人都能看到花纹和留言。验收版仅在本机预览和下载。");
+    page("compose", "送你一条鱼", "原鱼留在你的池塘。拿到链接的人都能在浏览器里看见这条鱼、署名和留言。");
   }
   async function perform(fn, complete) {
     el("actions").disabled = true;
@@ -59,7 +59,7 @@ async function initialize() {
   el("edit").onclick = edit;
   el("again").onclick = el("link").onclick = () => perform(() => fishCard.link(clean(sender.value), clean(note.value)), length => {
     const again = !el("linked").hidden;
-    page("linked", "送鱼消息已复制", "本地验收中，请在本机打开链接。");
+    page("linked", "送鱼消息已复制", "鱼卡可以直接在手机或电脑上打开。收鱼请用鱼卡验收版，正式版 v1.3.0 暂不支持。");
     el("link-length").classList.toggle("long", length > 4000);
     el("link-length").textContent = "画稿存在链接里，共 " + length.toLocaleString() +
       " 个字符。聊天软件若截断消息，可以改发下方的送鱼文件。";

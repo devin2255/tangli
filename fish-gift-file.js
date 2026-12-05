@@ -4,7 +4,7 @@ const { promisify } = require("node:util");
 const { createHash, randomUUID } = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { bytes, rawLimit, linkLimit, prefix, field, metadata, unpack } = require("./web/gift-link");
+const { bytes, rawLimit, linkLimit, prefix, localPrefix, field, metadata, unpack } = require("./web/gift-link");
 
 // Wire v1 carries only a fixed-size, unpremultiplied RGBA paint layer.
 // Never ask the renderer to decode an image, URL or dimensions from the file.
@@ -78,15 +78,16 @@ async function encodeLink(data, pixels) {
 function decodeLink(message) {
   if (typeof message !== "string" || message.length > linkLimit) throw new Error("请只复制一条完整的送鱼链接");
   const parts = message.split(/[^\x21-\x7e]+/);
-  const links = parts.filter(s => s.startsWith(prefix) || s.startsWith(legacy));
+  const supported = [prefix, localPrefix, legacy];
+  const links = parts.filter(s => supported.some(base => s.startsWith(base)));
   if (!links.length) throw new Error("没找到送鱼链接，请复制朋友的完整消息后再试");
   if (links.length !== 1) throw new Error("一次只能收一条鱼，请只复制一条链接");
-  const current = links[0].startsWith(prefix);
-  const token = links[0].slice(current ? prefix.length : legacy.length);
+  const base = supported.find(s => links[0].startsWith(s));
+  const token = links[0].slice(base.length);
   try {
     const packed = Buffer.from(token, "base64url"), payload = packed.subarray(12);
     if (packed.toString("base64url") !== token || !packed.subarray(0, 12).equals(checksum(payload))) invalid();
-    if (current) {
+    if (base !== legacy) {
       const gift = unpack(gunzipSync(payload, { maxOutputLength: rawLimit }));
       return giftFrom(fromPixels(gift, gift.pixels));
     }
