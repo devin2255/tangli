@@ -29,6 +29,8 @@ button.primary:hover { background: #237363; }
 .stats strong { display: block; margin-top: 6px; color: #173f39; font-size: 16px; }
 #status { font-size: 13px; text-align: center; min-height: 20px; color: #7a5127; overflow-wrap: anywhere; }
 .extras { display: flex; }
+#short-detail { display: block; text-align: center; }
+#short-detail[hidden] { display: none; }
 .extras button { font-size: 14px; }
 #link-length { font-size: 14px; }
 #link-length.long { color: #86451d; }

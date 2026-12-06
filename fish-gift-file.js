@@ -5,6 +5,7 @@ const { createHash, randomUUID } = require("node:crypto");
 const fs = require("node:fs/promises");
 const path = require("node:path");
 const { bytes, rawLimit, linkLimit, prefix, localPrefix, field, metadata, unpack } = require("./web/gift-link");
+const cloud = require("./web/gift-cloud");
 
 // Wire v1 carries only a fixed-size, unpremultiplied RGBA paint layer.
 // Never ask the renderer to decode an image, URL or dimensions from the file.
@@ -68,34 +69,53 @@ function packPaint(pixels) {
   return Buffer.concat([count, lengths.subarray(0, 2 * runs), colors.subarray(0, 4 * runs)]);
 }
 
-async function encodeLink(data, pixels) {
+function packLink(data, pixels) {
   const raw = Buffer.concat([packPaint(pixels), Buffer.from(JSON.stringify(metadata(data)))]);
-  const payload = await compress(raw, { level: 9 });
+  return compress(raw, { level: 9 });
+}
+
+async function encodeLink(data, pixels) {
+  const payload = await packLink(data, pixels);
   return prefix + Buffer.concat([checksum(payload), payload]).toString("base64url");
 }
 
-// Only extract our own fragment. Never request a URL or open clipboard content.
-function decodeLink(message) {
+function findLink(message) {
   if (typeof message !== "string" || message.length > linkLimit) throw new Error("请只复制一条完整的送鱼链接");
   const parts = message.split(/[^\x21-\x7e]+/);
-  const supported = [prefix, localPrefix, legacy];
+  const supported = [prefix, localPrefix, legacy, cloud.publicPrefix, cloud.localPrefix];
   const links = parts.filter(s => supported.some(base => s.startsWith(base)));
   if (!links.length) throw new Error("没找到送鱼链接，请复制朋友的完整消息后再试");
   if (links.length !== 1) throw new Error("一次只能收一条鱼，请只复制一条链接");
   const base = supported.find(s => links[0].startsWith(s));
-  const token = links[0].slice(base.length);
+  return { base, token: links[0].slice(base.length) };
+}
+
+function decodePayload(payload) {
+  const gift = unpack(gunzipSync(payload, { maxOutputLength: rawLimit }));
+  return giftFrom(fromPixels(gift, gift.pixels));
+}
+
+function decodeLink(message) {
+  const { base, token } = findLink(message);
   try {
     const packed = Buffer.from(token, "base64url"), payload = packed.subarray(12);
     if (packed.toString("base64url") !== token || !packed.subarray(0, 12).equals(checksum(payload))) invalid();
     if (base !== legacy) {
-      const gift = unpack(gunzipSync(payload, { maxOutputLength: rawLimit }));
-      return giftFrom(fromPixels(gift, gift.pixels));
+      return decodePayload(payload);
     }
     const raw = brotliDecompressSync(payload, { maxOutputLength: bytes + 1024 });
     const meta = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw.subarray(bytes)));
     if (meta.version !== 1) invalid();
     return giftFrom(fromPixels(meta, raw.subarray(0, bytes)));
   } catch { throw new Error("送鱼链接不完整或已损坏，请重新复制整条消息，或请朋友改发送鱼文件"); }
+}
+
+async function readLink(message, service) {
+  const { base, token } = findLink(message);
+  // Resolve only against the configured service. Clipboard URLs are never requested.
+  if (base === cloud.publicPrefix) return decodePayload(await cloud.retrieve(token, service));
+  if (base === cloud.localPrefix && service === cloud.localEndpoint) return decodePayload(await cloud.retrieve(token, service));
+  return decodeLink(message);
 }
 
 async function readGift(file) {
@@ -129,4 +149,4 @@ async function saveFile(file, ext, buf) {
     await fs.rename(tmp, file);
   } finally { await fs.unlink(tmp).catch(() => {}); }
 }
-module.exports = { encode, decode, encodeLink, decodeLink, readGift, saveFile, fileName };
+module.exports = { encode, decode, packLink, encodeLink, decodeLink, readLink, readGift, saveFile, fileName };

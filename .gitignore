@@ -2,3 +2,5 @@
 dist/
 dist-friend/
 *.log
+gift-worker/wrangler.local.jsonc
+gift-worker/.wrangler/

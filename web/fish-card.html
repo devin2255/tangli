@@ -22,7 +22,9 @@
           <input id="sender" maxlength="12" placeholder="留空即可匿名" autocomplete="off">
           <label for="note">留句话 <small>选填</small> <small id="count"></small></label>
           <textarea id="note" rows="2" maxlength="40" placeholder="忙的时候，也记得摸会儿鱼。"></textarea>
-          <button id="link" class="primary">复制送鱼消息</button>
+          <button id="short-link" class="primary" hidden>复制短链接消息</button>
+          <small id="short-detail" hidden>加密上传 · 30 天有效</small>
+          <button id="link" class="primary">复制离线链接消息</button>
         </div>
         <div id="linked" hidden>
           <div class="info">消息含鱼卡和正式版下载页两个链接。收鱼时，复制整条消息，点「自绘鱼 → 收鱼 → 粘贴并收下」。</div>

@@ -6,7 +6,7 @@ const path = require("node:path");
 const http = require("node:http");
 const { spawn } = require("node:child_process");
 
-const assets = ["fish-species.js", "fish-art.js", "fish-motion.js", "fish-card-art.js", "fish-card.svg", "gift-link.js"];
+const assets = ["fish-species.js", "fish-art.js", "fish-motion.js", "fish-card-art.js", "fish-card.svg", "gift-link.js", "gift-cloud.js"];
 const sprites = ["goldfish", "crucian", "grasscarp", "ranchu", "guppy", "betta"].map(id => "sprite-" + id + ".png");
 const page = ["index.html", "page.css", "page.js"];
 const setup = "Tangli-Fish-Card-Setup.exe";

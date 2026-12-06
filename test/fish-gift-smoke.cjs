@@ -6,6 +6,8 @@ const path = require("node:path");
 const fs = require("node:fs");
 const root = path.resolve(process.argv[2] || path.join(__dirname, ".."));
 const out = path.resolve(__dirname, "../dist/gift-test");
+const shortPreview = process.argv.includes("--short-preview");
+if (shortPreview) process.env.TANGLI_SHORT_GIFT_PREVIEW = "1";
 fs.mkdirSync(out, { recursive: true });
 app.setPath("userData", out);
 app.commandLine.appendSwitch("force-device-scale-factor", "1");
@@ -25,6 +27,9 @@ async function until(fn, what) {
 }
 const waitFor = (w, s) => until(() => js(w, s), s);
 app.whenReady().then(async () => {
+  const preview = shortPreview ? await require("../tools/short-gift-preview.cjs").start(
+    path.resolve(__dirname, "../dist/short-gift-preview"), path.resolve(__dirname, "../gift-worker/worker.mjs")
+  ) : null;
   app.on("browser-window-created", (_e, w) => {
     w.show = () => {};
     w.webContents.backgroundThrottling = false;
@@ -77,6 +82,7 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(out, "sprite-" + id + ".png"), Buffer.from(base.split(",")[1], "base64"));
     }
     const before = await roster(sender);
+    let shortMessage;
     let c = await card(sender, "#gallery .g-card:last-child .gift-action");
     await js(c, 'sender.value="阿青";note.value="忙的时候，也记得摸会儿鱼。";note.oninput()');
     if (!i) {
@@ -84,6 +90,24 @@ app.whenReady().then(async () => {
       fs.writeFileSync(path.join(out, "send.png"), (await c.webContents.capturePage()).toPNG());
       await click(c, "#picture");
       await waitFor(c, 'document.getElementById("status").textContent.includes("已保存")');
+    }
+    if (preview && !i) {
+      await click(c, "#short-link");
+      await waitFor(c, '!document.getElementById("linked").hidden');
+      shortMessage = copied;
+      const url = shortMessage.match(/http:\/\/127\.0\.0\.1:\d+\/card\/#[^\s]+/)[0];
+      await click(c, "#again");
+      await waitFor(c, 'document.getElementById("status").textContent.includes("已重新复制")');
+      assert.equal(copied, shortMessage);
+      assert.equal(preview.stored.size, 1);
+      await click(c, "#edit");
+      const web = new BrowserWindow({ show: false, width: 900, height: 700,
+        webPreferences: { offscreen: true, backgroundThrottling: false, sandbox: true } });
+      ponds.add(web);
+      await web.loadURL(url);
+      await waitFor(web, '!document.getElementById("steps").hidden');
+      assert.match(await js(web, 'document.getElementById("art").getAttribute("aria-label")'), /小满.*阿青/);
+      web.destroy();
     }
     await click(c, "#link");
     await waitFor(c, '!document.getElementById("linked").hidden');
@@ -108,6 +132,17 @@ app.whenReady().then(async () => {
     await until(() => copied?.includes(".tanglifish 文件") && copied.includes(download), "copy");
     await finish(c, false);
     assert.deepEqual(await roster(sender), before);
+    if (shortMessage) {
+      copied = shortMessage;
+      const shortReceiver = await pond("short-link");
+      await click(shortReceiver, "#btn-koi");
+      await click(shortReceiver, "#gift-paste");
+      await waitFor(shortReceiver, "Pond.getCustoms().length === 1");
+      assert.equal((await roster(shortReceiver))[0].src, before.at(-1).src);
+      assert.equal((await roster(shortReceiver))[0].gift.note, "忙的时候，也记得摸会儿鱼。");
+      console.log("PASS short link upload, copy again, web preview, clipboard import and saved pixels");
+      shortReceiver.destroy();
+    }
     file = path.join(out, "小满.tanglifish");
     await click(receiver, "#btn-koi");
     if (!i) {
@@ -176,5 +211,6 @@ app.whenReady().then(async () => {
   assert.equal((await roster(receiver)).length, 6);
   await waitFor(other, "Pond.getCustoms().length === 6");
   console.log("PASS reload, duplicate, review, locate, cancel, quota failure and sync");
+  preview?.server.close();
   app.quit();
 }).catch(error => { console.error(error); app.exit(1); });

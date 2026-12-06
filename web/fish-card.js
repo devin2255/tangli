@@ -57,14 +57,30 @@ async function initialize() {
   sender.oninput = note.oninput = render;
   render();
   el("edit").onclick = edit;
-  el("again").onclick = el("link").onclick = () => perform(() => fishCard.link(clean(sender.value), clean(note.value)), length => {
+  el("short-link").hidden = el("short-detail").hidden = !data.shortLinks;
+  if (data.shortLinks) el("link").classList.remove("primary");
+  if (data.localShortLinks) el("short-detail").textContent = "本机短链接验收 · 加密上传";
+  let lastShareWasShort = false;
+  const share = short => perform(() => fishCard.link(clean(sender.value), clean(note.value), short), length => {
     const again = !el("linked").hidden;
-    page("linked", "送鱼消息已复制", "鱼卡可以直接在手机或电脑上打开。收鱼请用鱼卡验收版，正式版 v1.3.0 暂不支持。");
-    el("link-length").classList.toggle("long", length > 4000);
-    el("link-length").textContent = "画稿存在链接里，共 " + length.toLocaleString() +
-      " 个字符。聊天软件若截断消息，可以改发下方的送鱼文件。";
+    lastShareWasShort = short;
+    page("linked", "送鱼消息已复制", short && data.localShortLinks
+      ? "可在这台电脑的浏览器打开鱼卡，再用验收版收鱼。"
+      : "鱼卡可以直接在手机或电脑上打开。收鱼请用鱼卡验收版，正式版 v1.3.0 暂不支持。");
+    el("link-length").classList.toggle("long", !short && length > 4000);
+    if (short) {
+      el("link-length").textContent = data.localShortLinks
+        ? "这个验收链接仅供本机打开。"
+        : "鱼卡链接长 " + length + " 个字符，30 天有效。已收下的鱼会留在池塘里。";
+    } else {
+      el("link-length").textContent = "画稿保存在链接里，共 " + length.toLocaleString() +
+        " 个字符。如果聊天软件截断消息，可以改发下方的送鱼文件。";
+    }
     if (again) statusText("已重新复制");
   });
+  el("short-link").onclick = () => share(true);
+  el("link").onclick = () => share(false);
+  el("again").onclick = () => share(lastShareWasShort);
   el("save").onclick = () => perform(() => fishCard.save(clean(sender.value), clean(note.value)), file => {
     page("saved", "送鱼文件已保存", "用文件收鱼时，请发送原文件。");
     el("filename").textContent = file;

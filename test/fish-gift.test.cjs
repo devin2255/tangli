@@ -7,6 +7,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { species } = require("../web/fish-species");
 const GiftLink = require("../web/gift-link");
+const cloud = require("../web/gift-cloud");
+const { packLink, readLink } = require("../fish-gift-file");
 const { encode, decode, encodeLink, decodeLink, readGift, saveFile, fileName } = require("../fish-gift-file");
 const fish = { name: "小满", species: "koi", scale: 1, sender: "阿青", note: "记得摸会儿鱼" };
 const pixels = new Uint8Array(378 * 168 * 4);
@@ -95,6 +97,53 @@ test("v1 links keep their gift identity and v2 rejects malformed paint runs", ()
     header.writeUInt16LE(run, 2);
     assert.throws(() => GiftLink.unpack(Buffer.concat([header, meta])));
   }
+});
+
+test("65-character link keeps paint outside the URL and the decryption seed outside requests", async t => {
+  const { start } = require("../tools/short-gift-preview.cjs");
+  let now = 1700000000000;
+  const { server, stored } = await start(os.tmpdir(), path.resolve(__dirname, "../gift-worker/worker.mjs"), { now: () => now });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const fixture = { ...fish, note: "只有收鱼的人能看到这句话" };
+  const body = await packLink(fixture, pixels);
+  const link = await cloud.publish(body, cloud.localEndpoint);
+  const publicLink = link.replace(cloud.localPrefix, cloud.publicPrefix);
+  assert.equal(publicLink.length, 65);
+  const [[id, entry]] = stored.entries();
+  const token = link.slice(cloud.localPrefix.length);
+  assert.equal(entry.expires, now + 30 * 86400000);
+  assert.notEqual(token, id);
+  assert.ok(!Buffer.from(entry.data).includes(body));
+  const expected = decode(encode(fixture, pixels));
+  assert.deepEqual(await readLink(GiftLink.message(link), cloud.localEndpoint), expected);
+  const offline = await encodeLink(fixture, pixels);
+  assert.deepEqual(decodeLink(offline), expected);
+  await assert.rejects(readLink(link + "\n" + offline, cloud.localEndpoint), /一次只能/);
+  const bytes = new Uint8Array(entry.data);
+  bytes[bytes.length - 1] ^= 1;
+  await assert.rejects(readLink(link, cloud.localEndpoint), /已损坏/);
+  bytes[bytes.length - 1] ^= 1;
+  now = entry.expires;
+  await assert.rejects(readLink(link, cloud.localEndpoint), /已过期/);
+  assert.deepEqual(decodeLink(offline), expected);
+  await assert.rejects(cloud.publish(new Uint8Array(cloud.limit), cloud.localEndpoint), /超过短链接容量/);
+});
+
+test("worker rejects excess uploads and limits exactly which browsers may read", async () => {
+  const { default: worker } = await import("../gift-worker/worker.mjs");
+  const url = "https://example.invalid/gifts/abcdefghijklmnopqrstuvwx";
+  const input = body => new Request(url, { method: "PUT", body,
+    headers: { "Content-Type": "application/octet-stream", "CF-Connecting-IP": "192.0.2.9" } });
+  const blocked = { GIFT_UPLOADS: { limit: () => ({ success: false }) } };
+  assert.equal((await worker.fetch(input("x".repeat(29)), blocked)).status, 429);
+  const allowed = { GIFT_UPLOADS: { limit: () => ({ success: true }) } };
+  assert.equal((await worker.fetch(input("x".repeat(cloud.limit + 1)), allowed)).status, 413);
+  const env = { GIFTS: { get: () => new Uint8Array(31) } };
+  const read = Origin => worker.fetch(new Request(url, { headers: { Origin } }), env);
+  assert.equal((await read("https://example.invalid")).status, 405);
+  const result = await read(new URL(GiftLink.origin).origin);
+  assert.equal(result.headers.get("Access-Control-Allow-Origin"), new URL(GiftLink.origin).origin);
+  assert.equal(result.status, 200);
 });
 
 test("even correctly checksummed links enforce decoded size, text limits and species", () => {

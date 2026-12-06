@@ -4,6 +4,7 @@ const path = require("node:path");
 const { fileURLToPath } = require("node:url");
 const files = require("./fish-gift-file");
 const GiftLink = require("./web/gift-link");
+const cloud = require("./web/gift-cloud");
 
 const cardPath = path.join(__dirname, "web", "fish-card.html");
 const pondPath = path.join(__dirname, "web", "index.html");
@@ -18,6 +19,8 @@ function localFrame(event, file) {
 }
 
 function register(fromPond, onDesktop) {
+  const preview = require("./package.json").localGiftPreview === true && process.env.TANGLI_SHORT_GIFT_PREVIEW === "1";
+  const service = preview ? cloud.localEndpoint : cloud.endpoint;
   let active;
   const pond = event => localFrame(event, pondPath) && fromPond(event);
   const card = event => active && event.sender === active.win.webContents && localFrame(event, cardPath);
@@ -38,7 +41,7 @@ function register(fromPond, onDesktop) {
   }
   handle("paste", pond, () => {
     if (focusExisting()) return null;
-    return files.decodeLink(clipboard.readText());
+    return files.readLink(clipboard.readText(), service);
   });
   handle("pick", pond, async (event) => {
     if (focusExisting()) return null;
@@ -83,7 +86,7 @@ function register(fromPond, onDesktop) {
   });
   handle("load", card, () => {
     const { pixels, ...display } = active.data;
-    return display;
+    return { ...display, shortLinks: Boolean(service), localShortLinks: preview };
   });
   async function save(filter, bytes) {
     const session = active;
@@ -104,10 +107,21 @@ function register(fromPond, onDesktop) {
     if (data.mode !== "send") throw new Error("请选择自己画的鱼");
     return save(giftFilter, files.encode({ ...data, sender, note }, data.pixels));
   });
-  handle("link", card, async (_event, sender, note) => {
+  handle("link", card, async (_event, sender, note, short) => {
     const session = active, { data } = session;
     if (data.mode !== "send") throw new Error("请选择自己画的鱼");
-    const link = await files.encodeLink({ ...data, sender, note }, data.pixels);
+    const fields = { name: data.name, species: data.species, scale: data.scale, sender, note };
+    let link;
+    if (short === true) {
+      const previous = session.shortLink;
+      if (previous && previous.sender === sender && previous.note === note) link = previous.url;
+      else {
+        link = await cloud.publish(await files.packLink(fields, data.pixels), service);
+        session.shortLink = { sender, note, url: link };
+      }
+    } else {
+      link = await files.encodeLink(fields, data.pixels);
+    }
     if (active !== session) return null;
     clipboard.writeText(GiftLink.message(link));
     return link.length;
