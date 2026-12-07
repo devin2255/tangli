@@ -4,8 +4,7 @@
 })(globalThis, function (links) {
   "use strict";
 
-  // Set to the verified public endpoint after the service is accessible.
-  const endpoint = "";
+  const endpoint = "https://tangli-gifts-api.pages.dev";
   const localEndpoint = "http://127.0.0.1:41874/api";
   const publicPrefix = links.origin + "/card/#s=";
   const localPrefix = "http://127.0.0.1:41874/card/#s=";

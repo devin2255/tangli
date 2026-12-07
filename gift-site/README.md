@@ -50,11 +50,11 @@ New-Item -ItemType Directory -Force dist/public-check
 New-Item -ItemType Directory -Force dist/gift-pages-gateway
 Copy-Item gift-worker/pages-gateway.mjs dist/gift-pages-gateway/_worker.js
 Set-Location gift-worker/pages
-npx wrangler pages project create tangli-gifts-api --production-branch main
+npx wrangler pages project create tangli-gifts-api --production-branch main --force
 npx wrangler pages deploy --branch main
 ```
 
-验证接入地址可用后，将它写入 `web/gift-cloud.js` 的 `endpoint` 并设为网页 CSP 中允许的连接目标，再重新打包客户端并部署静态网页。KV 全局同步可能有短暂延迟，若刚生成的链接无法读取，可以稍后再试。
+首次创建时，Wrangler 4.171 的 --force 选项用于直接创建 Pages 项目。当前公开入口是 https://tangli-gifts-api.pages.dev。变更地址时，需要同时更新 web/gift-cloud.js 和网页 CSP，再重新打包客户端并部署静态网页。刚生成的链接可能受 KV 同步延迟影响，遇到读取失败可以稍后再试。
 
 缺少线上账号时，可以在本机走通流程。先构建启用了 `localGiftPreview` 的 `dist/Tangli-Short-Gift-Test.exe`，确保上面的鱼卡测试素材已经生成，再运行以下命令。
 
