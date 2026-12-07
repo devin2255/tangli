@@ -54,8 +54,8 @@
     const local = url.startsWith(localPrefix);
     return "送你一条我画的鱼！\n查看鱼卡（不用安装）\n" + url +
       (local ? "\n\n下载塘里（本机验收版）\n" + localDownload :
-        "\n\n下载塘里（Windows 正式版，v1.3.0 暂不支持收鱼）\n" + download) +
-      "\n\n收鱼请用鱼卡验收版。复制这整条消息，右键水面 → 自绘鱼 → 收鱼 → 粘贴并收下。";
+        "\n\n下载塘里（Windows）\n" + download) +
+      "\n\n复制这整条消息，在塘里右键水面 → 自绘鱼 → 收鱼 → 粘贴并收下。";
   }
   return { origin, prefix, download, localOrigin, localPrefix, localDownload, width, height, bytes, rawLimit, linkLimit, field, metadata, unpack, message };
 });
