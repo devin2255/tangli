@@ -2,14 +2,22 @@
 <h1 align="center">塘里</h1>
 <p align="center"><strong>在 Windows 桌面养一池鱼，看荷花开落，听雨落水面。</strong></p>
 <p align="center">
-  <a href="https://github.com/devin2255/tangli/releases/download/v1.3.0/Tangli-v1.3.0-Setup.exe"><strong>下载 Windows 安装版</strong></a>
-  · <a href="https://github.com/devin2255/tangli/releases/download/v1.3.0/Tangli-v1.3.0-Windows-x64.exe">便携版</a>
-  · <a href="https://github.com/devin2255/tangli/releases/tag/v1.3.0">v1.3.0 更新说明</a>
+  <a href="https://github.com/devin2255/tangli/releases/download/v1.4.0/Tangli-v1.4.0-Setup.exe"><strong>下载 Windows 安装版</strong></a>
+  · <a href="https://github.com/devin2255/tangli/releases/download/v1.4.0/Tangli-v1.4.0-Windows-x64.exe">便携版</a>
+  · <a href="https://github.com/devin2255/tangli/releases/tag/v1.4.0">v1.4.0 更新说明</a>
 </p>
 
 ![塘里实际运行画面，雨点落在夏日池塘上，鱼群穿过荷叶间的水面](docs/screenshots/summer-rain.webp)
 
 按 `F11`，池塘就会铺到 Windows 桌面图标下面。平时让它随天气和时间变化，想互动时点一下水面投喂，也可以亲手画一条鱼放进去。
+
+## v1.4.0 · 送你一条鱼
+
+给自己画的鱼写句留言，把鱼卡分享给朋友。手机点开就能看鱼游动。在 Windows 版塘里，复制整条消息，右键水面 → **自绘鱼 → 收鱼 → 粘贴并收下**，就能把它养进自己的池塘。[打开「小满」示例鱼卡](https://devin2255.github.io/tangli/)
+
+这一版也重画了冬季的雪花。打开「池畔小记」的天气与季节演示，选择「冬天」和「下雪」，近处能看见翻转的六角雪晶。
+
+![冬日正午的桌面鱼塘，六角雪晶飘过枯荷和游鱼](docs/screenshots/winter-snow.webp)
 
 ## 荷叶 Dock 与池畔小记
 
@@ -49,7 +57,7 @@
 2. 在塘里窗口按 `F11` 铺到桌面。笔记本可试 `Fn + F11`，也可以右键水面选择「铺到桌面」。
 3. 从右上角进入「池塘设置」，或右键系统托盘里的「塘里」启用 Dock、检查更新及设置开机启动。
 
-直连 GitHub 较慢时，可以试试第三方镜像下载同一安装包。[镜像一](https://gh-proxy.com/https://github.com/devin2255/tangli/releases/download/v1.3.0/Tangli-v1.3.0-Setup.exe) · [镜像二](https://ghproxy.net/https://github.com/devin2255/tangli/releases/download/v1.3.0/Tangli-v1.3.0-Setup.exe)
+直连 GitHub 较慢时，可以试试第三方镜像下载同一安装包。[镜像一](https://gh-proxy.com/https://github.com/devin2255/tangli/releases/download/v1.4.0/Tangli-v1.4.0-Setup.exe) · [镜像二](https://ghproxy.net/https://github.com/devin2255/tangli/releases/download/v1.4.0/Tangli-v1.4.0-Setup.exe)
 
 ## 安装包下载趋势
 

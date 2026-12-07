@@ -41,6 +41,7 @@ let updatePercent = 0;
 let updateRelease = null;
 let updateDownload = null;
 let lastNotifiedUpdate = null;
+let installedUpdateNotes;
 let updateStartupTimer = null;
 let updateInterval = null;
 let trayMonitor = null;
@@ -315,7 +316,7 @@ function refreshTrayMenu() {
       { type: "separator" },
     ] : []),
     { label: updateLabel, enabled: !["checking", "downloading", "prompting", "confirming", "installing"].includes(updatePhase), click: () => checkUpdates(true) },
-    { label: `当前版本 ${app.getVersion()}`, enabled: false },
+    { label: `当前版本 ${app.getVersion()} · 更新说明`, click: () => showInstalledUpdateNotes().catch(logWallpaperError) },
     { type: "separator" },
     { label: "退出", click: () => app.quit() },
   ]));
@@ -478,15 +479,18 @@ async function installDownloadedUpdate() {
 
 async function offerInstall() {
   if (!updateDownload) return;
+  const release = updateRelease?.version === updateDownload.version ? updateRelease : null;
   setUpdatePhase("confirming");
   const answer = await message({ type: "info", message: `塘里 v${updateDownload.version} 已下载`,
-    detail: "更新包已完成校验。重启后会更新当前程序，并保留池塘设置。", buttons: ["立即重启并更新", "稍后"], defaultId: 0, cancelId: 1 });
+    detail: updatePromptDetail(release?.notes, "更新包已完成校验。重启后会更新当前程序，并保留池塘设置。"),
+    buttons: ["立即重启并更新", "稍后", ...(release ? ["查看完整说明"] : [])], defaultId: 0, cancelId: 1 });
   setUpdatePhase("ready");
   if (answer.response === 0) await installDownloadedUpdate();
+  else if (answer.response === 2 && release) await shell.openExternal(release.releaseURL);
 }
 
-function updatePromptDetail(notes, portable) {
-  const lines = notes.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+function updatePromptDetail(notes, instructions) {
+  const lines = (notes || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   if (/^#\s+塘里\s+v\d+\.\d+\.\d+$/i.test(lines[0] || "")) lines.shift();
   const bullets = lines.filter((line) => /^[-*+]\s+/.test(line));
   const changes = (bullets.length ? bullets : lines).map((line) => line
@@ -498,8 +502,22 @@ function updatePromptDetail(notes, portable) {
   const excerpt = [...changes.slice(0, 5).join("\n")];
   const text = excerpt.length > 420 || changes.length > 5
     ? excerpt.slice(0, 420).join("").trimEnd() + "…" : excerpt.join("");
-  const instructions = portable ? "下载完成后，可选择重启并更新。" : "可以打开发行页面，查看说明并下载新版。";
-  return (text ? `本次更新\n${text}\n\n` : "") + instructions;
+  return [text ? `本次更新\n${text}` : "", instructions].filter(Boolean).join("\n\n");
+}
+
+async function showInstalledUpdateNotes(upToDate = false) {
+  const version = app.getVersion();
+  if (installedUpdateNotes === undefined) {
+    try { installedUpdateNotes = fs.readFileSync(path.join(__dirname, "docs", "releases", `v${version}.md`), "utf8"); }
+    catch { installedUpdateNotes = ""; }
+  }
+  const answer = await message({ type: "info", message: upToDate ? "当前已是最新版本" : `塘里 v${version} 更新说明`,
+    detail: updatePromptDetail(installedUpdateNotes, upToDate ? `当前版本：${version}` : ""),
+    buttons: ["知道了", "查看完整说明"], defaultId: 0, cancelId: 0 });
+  if (answer.response === 1) {
+    const { repository } = require("./update-channel.json");
+    await shell.openExternal(`${repository}/releases/tag/v${version}`);
+  }
 }
 
 async function checkUpdates(interactive = false) {
@@ -520,7 +538,7 @@ async function checkUpdates(interactive = false) {
     const release = await checkForUpdate((url, options) => net.fetch(url, options), app.getVersion());
     if (!release) {
       setUpdatePhase("idle");
-      if (interactive) await message({ type: "info", message: "当前已是最新版本", detail: `当前版本：${app.getVersion()}`, buttons: ["知道了"] });
+      if (interactive) await showInstalledUpdateNotes(true);
       return;
     }
     updateRelease = release;
@@ -530,7 +548,7 @@ async function checkUpdates(interactive = false) {
     const portable = portableExecutable();
     setUpdatePhase("prompting");
     const answer = await message({ type: "info", message: `发现新版本 v${release.version}`,
-      detail: updatePromptDetail(release.notes, portable),
+      detail: updatePromptDetail(release.notes, portable ? "下载完成后，可选择重启并更新。" : "可以打开发行页面，查看说明并下载新版。"),
       buttons: portable ? ["下载更新", "稍后", "查看完整说明"] : ["打开下载页面", "稍后"],
       defaultId: 0, cancelId: 1 });
     if (portable && answer.response === 2) {

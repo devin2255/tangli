@@ -81,7 +81,8 @@ function verifyEmbedded({ executable, unpackedAsar, version, repoRoot }) {
     }
     const packageData = JSON.parse(asar.extractFile(embedded, "package.json").toString("utf8"));
     if (packageData.version !== version) throw new Error("EXE 内部版本与发布版本不一致");
-    for (const file of ["main.js", "updater.js", "update-feed.js", "update-settings.js", "update-channel.json", "portable-update.ps1"]) {
+    for (const file of ["main.js", "updater.js", "update-feed.js", "update-settings.js", "update-channel.json", "portable-update.ps1",
+      path.join("docs", "releases", `v${version}.md`)]) {
       if (!equivalentFile(file, asar.extractFile(embedded, file), fs.readFileSync(path.join(repoRoot, file)))) {
         throw new Error(`EXE 中的 ${file} 与当前源代码不一致`);
       }

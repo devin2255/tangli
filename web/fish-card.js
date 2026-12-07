@@ -66,7 +66,7 @@ async function initialize() {
     lastShareWasShort = short;
     page("linked", "送鱼消息已复制", short && data.localShortLinks
       ? "可在这台电脑的浏览器打开鱼卡，再用验收版收鱼。"
-      : "鱼卡可以直接在手机或电脑上打开。收鱼请用鱼卡验收版，正式版 v1.3.0 暂不支持。");
+      : "朋友可以在手机或电脑上打开鱼卡，也可以在 Windows 版塘里粘贴这条消息，把鱼养进自己的池塘。");
     el("link-length").classList.toggle("long", !short && length > 4000);
     if (short) {
       el("link-length").textContent = data.localShortLinks

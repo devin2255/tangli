@@ -260,8 +260,8 @@
   let snowShade = null;
   let snowLevel = 0;
   let snowTick = 0;
-  let flakeSprite = null;
-  let flakeShadow = null;
+  let snowDeposit = null;
+  let snowGrain, smallCrystal, snowCrystals;
   let snowField = null;
 
   function findSeats(m, pink, mw, mh) {
@@ -2045,14 +2045,18 @@
   }
 
   function respawnFlake(d, first) {
-    d.z = 0.3 + Math.random() * 1.15;
-    d.land = Math.random() * H * 1.04;
+    d.z = 0.3 + Math.random() ** 1.65 * 1.15;
+    const fall = (160 + Math.random() * 420) * d.z;
+    d.land = Math.random() * (H + fall);
     d.x = Math.random() * (W + 120) - 60;
-    d.y = d.land - (first ? Math.random() : 1) * (160 + Math.random() * 420) * d.z;
+    d.startY = d.land - fall;
+    d.y = first ? d.startY + Math.random() * fall : d.startY;
     d.p = Math.random() * Math.PI * 2;
     d.f = 0.6 + Math.random() * 1.1;
-    d.r = 0.9 + d.z * d.z * 2.6 + Math.random() * 0.7;
+    d.size = 3 + (d.z - 0.3) ** 2 * 19 + Math.random() * 1.8;
+    d.crystal = Math.floor(Math.random() * snowCrystals.length);
     d.spin = Math.random() * Math.PI;
+    d.turn = (Math.random() - 0.5) * 0.9;
   }
 
   function rainImpact(x, y, z) {
@@ -2087,7 +2091,7 @@
     if (!snowAcc) return;
     const g = snowAcc.getContext("2d");
     g.globalAlpha = a;
-    g.drawImage(flakeSprite, x / 2 - r, y / 2 - r, r * 2, r * 2);
+    g.drawImage(snowDeposit, x / 2 - r, y / 2 - r, r * 2, r * 2);
   }
 
   function landFlake(d) {
@@ -2095,7 +2099,7 @@
     const y = d.land;
     if (x < 0 || y < 0 || x > W || y > H) return;
     if (coverAt(x, y)) {
-      if (!leafPieces.length) snowBlob(x, y, 1.2 + d.r * 0.9, 0.35);
+      if (!leafPieces.length) snowBlob(x, y, 2.3 + d.z * d.z * 2.4, 0.35);
     } else if (inWater(x, y) && rings.length < 520) {
       rings.push({ x: x, y: y, r: 0.3, max: 1.5 + d.z * 2.5, a: 0.12, w: 0.5, wait: 0 });
     }
@@ -2225,21 +2229,61 @@
     dg.globalCompositeOperation = "source-over";
   }
 
+  // Build each silhouette once. Branch positions and lengths are fractions of an arm.
+  function makeSnowCrystal(pixels, branches, thickness) {
+    const sprite = makeCanvas(pixels, pixels);
+    const g = sprite.getContext("2d");
+    g.translate(pixels / 2, pixels / 2);
+    g.scale(pixels * 0.44, pixels * 0.44);
+    g.lineCap = "round";
+    g.lineJoin = "round";
+    g.beginPath();
+    for (let arm = 0; arm < 6; arm++) {
+      g.moveTo(0, 0);
+      g.lineTo(0, -1);
+      for (const [base, length] of branches) {
+        g.moveTo(-length * 0.8, -base - length * 0.6);
+        g.lineTo(0, -base);
+        g.lineTo(length * 0.8, -base - length * 0.6);
+      }
+      g.rotate(Math.PI / 3);
+    }
+    g.strokeStyle = "rgba(89,132,151,0.68)";
+    g.lineWidth = thickness + 0.09;
+    g.stroke();
+    g.strokeStyle = "#f2fbff";
+    g.lineWidth = thickness;
+    g.stroke();
+    return sprite;
+  }
+
   function buildWeatherArt() {
-    flakeSprite = makeCanvas(32, 32);
-    const fg = flakeSprite.getContext("2d");
+    snowGrain = makeCanvas(8, 8);
+    const grain = snowGrain.getContext("2d");
+    grain.fillStyle = "#e2f2f8";
+    grain.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const angle = i * Math.PI / 3;
+      const x = 4 + 3.5 * Math.cos(angle), y = 4 + 2.8 * Math.sin(angle);
+      if (i === 0) grain.moveTo(x, y);
+      else grain.lineTo(x, y);
+    }
+    grain.closePath();
+    grain.fill();
+    smallCrystal = makeSnowCrystal(20, [], 0.25);
+    snowCrystals = [
+      makeSnowCrystal(56, [[0.53, 0.43]], 0.145),
+      makeSnowCrystal(56, [[0.39, 0.41], [0.74, 0.24]], 0.12),
+      makeSnowCrystal(56, [[0.34, 0.55], [0.66, 0.28]], 0.14),
+    ];
+    snowDeposit = makeCanvas(32, 32);
+    const fg = snowDeposit.getContext("2d");
     const grad = fg.createRadialGradient(16, 16, 0, 16, 16, 16);
     grad.addColorStop(0, "rgba(255,255,255,1)");
     grad.addColorStop(0.45, "rgba(250,253,255,0.85)");
     grad.addColorStop(1, "rgba(240,248,255,0)");
     fg.fillStyle = grad;
     fg.fillRect(0, 0, 32, 32);
-    flakeShadow = makeCanvas(32, 32);
-    const sg = flakeShadow.getContext("2d");
-    sg.drawImage(flakeSprite, 0, 0);
-    sg.globalCompositeOperation = "source-in";
-    sg.fillStyle = "rgb(40,70,86)";
-    sg.fillRect(0, 0, 32, 32);
     rainTex = makeCanvas(256, 256);
     const rg = rainTex.getContext("2d");
     rg.strokeStyle = "rgba(225,240,245,1)";
@@ -2265,7 +2309,8 @@
     const wantDrops = state.effect === "rain" ? governor.profile.rain : state.effect === "drizzle" ? governor.profile.drizzle : 0;
     while (drops.length < wantDrops) { const d = {}; respawnDrop(d, true); drops.push(d); }
     if (drops.length > wantDrops) drops.length = wantDrops;
-    const wantFlakes = state.effect === "snow" ? governor.profile.snow : 0;
+    const snowArea = Math.min(1, W * H / (1920 * 1080));
+    const wantFlakes = state.effect === "snow" ? Math.ceil(governor.profile.snow * snowArea) : 0;
     while (flakes.length < wantFlakes) { const d = {}; respawnFlake(d, true); flakes.push(d); }
     if (flakes.length > wantFlakes) flakes.length = wantFlakes;
     const wantLeaves = state.effect === "wind" ? 26 : 0;
@@ -2309,7 +2354,7 @@
     flakes.forEach((d) => {
       d.y += (12 + d.z * 36) * dt;
       d.x += Math.sin(t * d.f + d.p) * (5 + d.z * 13) * dt + push * 0.35 * (0.4 + d.z) * dt;
-      d.spin += dt * (0.4 + d.f * 0.6);
+      d.spin += dt * d.turn;
       if (d.y >= d.land) {
         landFlake(d);
         respawnFlake(d, false);
@@ -3247,29 +3292,23 @@
     return list;
   }
 
-  function drawFlakes() {
-    if (!flakes.length || !flakeSprite) return;
+  function drawFlakes(t) {
+    if (!flakes.length) return;
+    const sceneScale = clamp(Math.sqrt(W * H / (1920 * 1080)), 1, 2);
+    const light = 1 - skyLight().night * 0.52;
     ctx.save();
     flakes.forEach((d) => {
-      if (d.r < 1.5) {
-        ctx.globalAlpha = 0.45 + d.z * 0.3;
-        ctx.fillStyle = "#fff";
-        ctx.beginPath();
-        ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-        ctx.fill();
-        return;
-      }
-      const near = d.z > 1.15;
-      const s = d.r * (near ? 3.6 : 2.8);
-      if (d.z > 0.8 && flakeShadow) {
-        ctx.globalAlpha = 0.16;
-        ctx.drawImage(flakeShadow, d.x - s * 0.5 + 1, d.y - s * 0.5 + 1.5, s, s);
-      }
-      ctx.globalAlpha = near ? 0.7 : 0.92;
-      ctx.translate(d.x, d.y);
-      ctx.rotate(d.spin);
-      ctx.drawImage(flakeSprite, -s / 2, -s * 0.42, s, s * 0.84);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const size = d.size * sceneScale;
+      if (d.y < -size || d.x < -size || d.x > W + size || d.y > H + size) return;
+      // Fine branches only read when there are enough screen and canvas pixels.
+      const pixels = size * Math.min(1, dpr);
+      const sprite = pixels < 6 ? snowGrain : pixels < 15 ? smallCrystal : snowCrystals[d.crystal];
+      const fade = Math.min(1, (d.y - d.startY) / 14, (d.land - d.y) / 16);
+      ctx.globalAlpha = fade * light * (0.32 + d.z * 0.4);
+      const cos = Math.cos(d.spin) * dpr, sin = Math.sin(d.spin) * dpr;
+      ctx.setTransform(cos, sin, -sin, cos, d.x * dpr, d.y * dpr);
+      const height = size * (0.8 + 0.2 * Math.sin(d.p + t * d.f));
+      ctx.drawImage(sprite, -size / 2, -height / 2, size, height);
     });
     ctx.restore();
   }
@@ -4044,7 +4083,6 @@
 
     drawRainBits();
     drawRain(t);
-    drawFlakes();
     if (state.effect === "fog" || state.effect === "drizzle") {
       fog.forEach((b, i) => {
         const x = (b.x + Math.sin(t * 0.15 + i) * 40) % W;
@@ -4070,6 +4108,7 @@
       ctx.restore();
     });
     drawDayNight(t);
+    drawFlakes(t);
     if (flash > 0) {
       const f = flash * (0.6 + 0.4 * Math.abs(Math.sin(flash * 18)));
       ctx.fillStyle = "rgba(235,242,255," + (f * 0.32).toFixed(3) + ")";

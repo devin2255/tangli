@@ -1,6 +1,6 @@
 # 塘里公开鱼卡与桌面验收
 
-分享消息包含公开鱼卡和正式版下载页两个链接。看鱼卡无需安装。正式版 v1.3.0 暂不支持收鱼，请使用本地鱼卡验收版。链接地址在 `web/gift-link.js` 中配置。画稿放在 URL 的片段里，由浏览器解码。客户端导入不访问剪贴板里的网址，同时兼容旧版 GitHub 链接和本机验收链接。署名和留言由送鱼人填写，拿到链接的人都能读取。链接很长时可改发原文件。
+分享消息包含公开鱼卡和 Windows 正式版下载页两个链接。浏览器可以直接看鱼卡，塘里 v1.4.0 起支持复制整条消息收鱼。默认短链接通过下文的加密存储服务读取画稿；离线链接把完整画稿放在 URL 片段里，也可以另存为 `.tanglifish` 文件。拿到链接的人都能看到鱼、署名和留言。
 
 ## 生成验收目录
 
@@ -35,8 +35,6 @@ node tools/gift-preview.cjs --public dist/fish-site
 New-Item -ItemType Directory -Force dist/public-check
 .\node_modules\.bin\electron.cmd test/gift-page-smoke.cjs dist/public-check --public
 ```
-
-将来正式版支持收鱼后，再修改网页与分享消息里的版本提示，并验证跨设备传输。
 
 ## 加密短链接
 
