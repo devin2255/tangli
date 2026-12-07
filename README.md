@@ -4,6 +4,7 @@
 <p align="center">
   <a href="https://github.com/devin2255/tangli/releases/download/v1.4.0/Tangli-v1.4.0-Setup.exe"><strong>下载 Windows 安装版</strong></a>
   · <a href="https://github.com/devin2255/tangli/releases/download/v1.4.0/Tangli-v1.4.0-Windows-x64.exe">便携版</a>
+  · <a href="https://devin2255.github.io/tangli/download/">备用下载入口</a>
   · <a href="https://github.com/devin2255/tangli/releases/tag/v1.4.0">v1.4.0 更新说明</a>
 </p>
 

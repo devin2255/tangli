@@ -6,7 +6,7 @@
   "use strict";
   const origin = "https://devin2255.github.io/tangli";
   const prefix = origin + "/card/#fish-v2=";
-  const download = "https://github.com/devin2255/tangli/releases/latest";
+  const download = origin + "/download/";
   const localOrigin = "http://127.0.0.1:41873";
   const localPrefix = localOrigin + "/card/#fish-v2=";
   const localDownload = localOrigin + "/Tangli-Fish-Card-Setup.exe";

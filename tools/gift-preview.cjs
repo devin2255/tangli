@@ -30,6 +30,11 @@ function stageCard(dest) {
 function stagePublic(dest) {
   fs.mkdirSync(dest);
   const { example } = stageCard(dest);
+  const version = require("../package.json").version;
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("Invalid release version");
+  const download = fs.readFileSync(path.resolve(__dirname, "../gift-site/download.html"), "utf8");
+  fs.mkdirSync(path.join(dest, "download"));
+  fs.writeFileSync(path.join(dest, "download/index.html"), download.replaceAll("{{version}}", version));
   fs.copyFileSync(path.resolve(__dirname, "../LICENSE"), path.join(dest, "LICENSE"));
   fs.writeFileSync(path.join(dest, ".nojekyll"), "");
   fs.writeFileSync(path.join(dest, "index.html"),

@@ -31,6 +31,8 @@ node tools/gift-preview.cjs --public dist/fish-site
 
 部署后可在本机运行公网检查。
 
+公开站点的 `/download/` 提供安装版、便携版和 GitHub 发行页。生成网页时会读取应用版本，请在对应正式版已经上传后切换页面。下载入口通过 Pages 网关从本仓库读取指定版本的 EXE，支持断点续传。验收时使用已签名清单中的大小和 SHA-256 校验完整下载。
+
 ```powershell
 New-Item -ItemType Directory -Force dist/public-check
 .\node_modules\.bin\electron.cmd test/gift-page-smoke.cjs dist/public-check --public
