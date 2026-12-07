@@ -2,9 +2,9 @@
 <h1 align="center">塘里</h1>
 <p align="center"><strong>在 Windows 桌面养一池鱼，看荷花开落，听雨落水面。</strong></p>
 <p align="center">
-  <a href="https://github.com/devin2255/tangli/releases/download/v1.4.0/Tangli-v1.4.0-Setup.exe"><strong>下载 Windows 安装版</strong></a>
-  · <a href="https://github.com/devin2255/tangli/releases/download/v1.4.0/Tangli-v1.4.0-Windows-x64.exe">便携版</a>
-  · <a href="https://devin2255.github.io/tangli/download/">备用下载入口</a>
+  <a href="https://tangli-gifts-api.pages.dev/download/Tangli-v1.4.0-Setup.exe"><strong>下载 Windows 安装版</strong></a>
+  · <a href="https://tangli-gifts-api.pages.dev/download/Tangli-v1.4.0-Windows-x64.exe">便携版</a>
+  · <a href="https://devin2255.github.io/tangli/download/">下载页</a>
   · <a href="https://github.com/devin2255/tangli/releases/tag/v1.4.0">v1.4.0 更新说明</a>
 </p>
 
@@ -57,8 +57,6 @@
 1. 下载 Windows x64 安装版，从开始菜单打开「塘里」。便携版可直接运行。
 2. 在塘里窗口按 `F11` 铺到桌面。笔记本可试 `Fn + F11`，也可以右键水面选择「铺到桌面」。
 3. 从右上角进入「池塘设置」，或右键系统托盘里的「塘里」启用 Dock、检查更新及设置开机启动。
-
-直连 GitHub 较慢时，可以试试第三方镜像下载同一安装包。[镜像一](https://gh-proxy.com/https://github.com/devin2255/tangli/releases/download/v1.4.0/Tangli-v1.4.0-Setup.exe) · [镜像二](https://ghproxy.net/https://github.com/devin2255/tangli/releases/download/v1.4.0/Tangli-v1.4.0-Setup.exe)
 
 ## 安装包下载趋势
 
