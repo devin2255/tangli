@@ -1,0 +1,6 @@
+{
+  "name": "tangli-gifts-api",
+  "compatibility_date": "2026-03-01",
+  "pages_build_output_dir": "../../dist/gift-pages-gateway",
+  "services": [{ "binding": "GIFT_SERVICE", "service": "tangli-gifts" }]
+}

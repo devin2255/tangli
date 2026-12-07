@@ -4,7 +4,7 @@
 })(globalThis, function (links) {
   "use strict";
 
-  // Set after deploying the Workers Free service. The preview can use loopback.
+  // Set to the verified public endpoint after the service is accessible.
   const endpoint = "";
   const localEndpoint = "http://127.0.0.1:41874/api";
   const publicPrefix = links.origin + "/card/#s=";
