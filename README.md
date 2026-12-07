@@ -70,7 +70,7 @@
 
 ## 支持塘里
 
-如果你喜欢这口池塘，可以用支付宝扫码自愿打赏，支持后续开发。
+欢迎请作者喝杯咖啡：
 
 <p align="center"><a href="docs/support/alipay.jpg"><img src="docs/support/alipay.jpg" width="360" alt="支付宝打赏二维码，点击查看原图"></a></p>
 
