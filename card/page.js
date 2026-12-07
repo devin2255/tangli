@@ -1,6 +1,14 @@
 "use strict";
 const el = id => document.getElementById(id);
 async function readCard(url) {
+  const online = url.startsWith(GiftCloud.publicPrefix);
+  const local = url.startsWith(GiftCloud.localPrefix);
+  if (online || local) {
+    const prefix = online ? GiftCloud.publicPrefix : GiftCloud.localPrefix;
+    const token = url.slice(prefix.length);
+    const payload = await GiftCloud.retrieve(token, local ? GiftCloud.localEndpoint : GiftCloud.endpoint);
+    return unpackPayload(payload);
+  }
   const prefix = [GiftLink.prefix, GiftLink.localPrefix].find(base => url.startsWith(base));
   if (!prefix || url.length > GiftLink.linkLimit) throw new Error();
   const token = url.slice(prefix.length);
@@ -11,6 +19,10 @@ async function readCard(url) {
   const packed = Uint8Array.from(bin, c => c.charCodeAt(0)), payload = packed.subarray(12);
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", payload));
   if (!packed.subarray(0, 12).every((b, i) => b === hash[i])) throw new Error();
+  return unpackPayload(payload);
+}
+
+async function unpackPayload(payload) {
   // Bound output and feed small chunks to the native decompressor.
   const raw = new Uint8Array(GiftLink.rawLimit);
   let pos = 0, length = 0;
@@ -97,7 +109,9 @@ async function openCard() {
   el("paper").hidden = el("steps").hidden = false;
 }
 window.addEventListener("hashchange", () => location.reload());
-openCard().catch(() => {
+openCard().catch(error => {
   el("title").textContent = "鱼卡没能打开";
-  el("description").textContent = "请确认链接完整，再用新版浏览器打开。也可以复制整条消息，在塘里选「先看鱼卡」。";
+  const short = [GiftCloud.publicPrefix, GiftCloud.localPrefix].some(prefix => location.href.startsWith(prefix));
+  el("description").textContent = short && /^鱼卡|^暂时/.test(error.message) ? error.message :
+    "请确认链接完整，再用新版浏览器打开。也可以复制整条消息，在塘里选「先看鱼卡」。";
 });
