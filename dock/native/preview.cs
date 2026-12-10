@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 internal sealed class WindowPreview : Form
 {
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
     private struct ThumbnailProperties
     {
         public uint Flags;
@@ -22,10 +22,8 @@ internal sealed class WindowPreview : Form
     [DllImport("dwmapi.dll")] private static extern int DwmUpdateThumbnailProperties(IntPtr preview, ref ThumbnailProperties properties);
     [DllImport("dwmapi.dll")] private static extern int DwmUnregisterThumbnail(IntPtr preview);
     [DllImport("dwmapi.dll")] private static extern int DwmQueryThumbnailSourceSize(IntPtr preview, out Size size);
-    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
 
-    private readonly List<IntPtr> previews = new List<IntPtr>();
     private readonly List<Tile> tiles = new List<Tile>();
     private readonly Timer monitor = new Timer();
     private readonly Stopwatch clock = Stopwatch.StartNew();
@@ -56,9 +54,18 @@ internal sealed class WindowPreview : Form
     private sealed class Tile
     {
         internal IntPtr Handle;
+        internal IntPtr Thumbnail;
+        internal Rectangle Destination, Source;
         internal uint Pid;
         internal Button Select, Close;
         internal Label Fallback;
+        internal void ReleaseThumbnail()
+        {
+            if (Thumbnail == IntPtr.Zero) return;
+            DwmUnregisterThumbnail(Thumbnail);
+            Thumbnail = IntPtr.Zero;
+            Destination = Source = Rectangle.Empty;
+        }
         internal bool Exists()
         {
             uint pid;
@@ -158,6 +165,7 @@ internal sealed class WindowPreview : Form
             try { using (var p = Process.GetProcessById(parentPid)) if (p.HasExited) { Close(); return; } }
             catch { Close(); return; }
             RemoveClosed();
+            if (!IsDisposed) Redraw();
         };
 
         foreach (var tile in matching)
@@ -207,13 +215,13 @@ internal sealed class WindowPreview : Form
     private void LayoutTiles()
     {
         AutoScrollPosition = Point.Empty;
+        AutoScrollMinSize = new Size(0, headingHeight + ((tiles.Count + columns - 1) / columns) * tileHeight + padding);
         for (int i = 0; i < tiles.Count; i++)
         {
             var bounds = new Rectangle(padding + i % columns * tileWidth, headingHeight + i / columns * tileHeight,
                 tileWidth - Scale(5), tileHeight - Scale(5));
             tiles[i].Select.Bounds = bounds;
             tiles[i].Close.Bounds = new Rectangle(bounds.Right - Scale(30), bounds.Bottom - Scale(26), Scale(25), Scale(23));
-            tiles[i].Fallback.Bounds = new Rectangle(bounds.Left + Scale(6), bounds.Top + Scale(6), bounds.Width - Scale(12), bounds.Height - Scale(37));
         }
     }
 
@@ -225,6 +233,7 @@ internal sealed class WindowPreview : Form
             Tile tile = tiles[i];
             if (tile.Exists()) continue;
             tiles.RemoveAt(i);
+            tile.ReleaseThumbnail();
             tile.Select.Dispose();
             tile.Close.Dispose();
             tile.Fallback.Dispose();
@@ -233,39 +242,71 @@ internal sealed class WindowPreview : Form
         if (!changed) return;
         if (tiles.Count == 0) { Close(); return; }
         LayoutTiles();
-        Redraw();
     }
 
     private void Redraw()
     {
-        Clear();
-        foreach (var tile in tiles)
+        // Showing a label normally relayouts the scrollable form and scrolls the
+        // focused button into view. The tiles already have explicit bounds.
+        SuspendLayout();
+        try
         {
-            var area = tile.Fallback.Bounds;
-            tile.Fallback.Visible = true;
-            if (area.Height < Scale(24) || area.Width < Scale(24) || !ClientRectangle.Contains(area)
-                || !tile.Exists() || IsIconic(tile.Handle)) continue;
-            IntPtr thumbnail;
-            if (DwmRegisterThumbnail(Handle, tile.Handle, out thumbnail) != 0) continue;
-            Size source;
-            if (DwmQueryThumbnailSourceSize(thumbnail, out source) == 0 && source.Width > 0 && source.Height > 0)
+            foreach (var tile in tiles)
             {
-                double ratio = Math.Min((double)area.Width / source.Width, (double)area.Height / source.Height);
-                int width = Math.Max(1, (int)(source.Width * ratio)), height = Math.Max(1, (int)(source.Height * ratio));
-                area = new Rectangle(area.X + (area.Width - width) / 2, area.Y + (area.Height - height) / 2, width, height);
+                var bounds = tile.Select.Bounds;
+                var area = new Rectangle(bounds.Left + Scale(6), bounds.Top + Scale(6), bounds.Width - Scale(12), bounds.Height - Scale(37));
+                if (!ClientRectangle.IntersectsWith(area) || !tile.Exists())
+                {
+                    tile.ReleaseThumbnail();
+                    tile.Fallback.Visible = false;
+                    continue;
+                }
+                if (tile.Fallback.Bounds != area) tile.Fallback.Bounds = area;
+                tile.Fallback.Visible = !UpdateThumbnail(tile, area);
             }
-            var properties = new ThumbnailProperties
-            {
-                Flags = 1 | 4 | 8, Opacity = 255, Visible = true,
-                Destination = new DesktopApi.Rect { Left = area.Left, Right = area.Right, Top = area.Top, Bottom = area.Bottom },
-            };
-            if (DwmUpdateThumbnailProperties(thumbnail, ref properties) == 0)
-            {
-                previews.Add(thumbnail);
-                tile.Fallback.Visible = false;
-            }
-            else DwmUnregisterThumbnail(thumbnail);
         }
+        finally { ResumeLayout(false); }
+    }
+
+    private bool UpdateThumbnail(Tile tile, Rectangle area)
+    {
+        // DWM can supply the last composed frame even while the source is minimized.
+        if (tile.Thumbnail == IntPtr.Zero && DwmRegisterThumbnail(Handle, tile.Handle, out tile.Thumbnail) != 0)
+            return false;
+        Size size;
+        if (DwmQueryThumbnailSourceSize(tile.Thumbnail, out size) != 0 || size.Width <= 0 || size.Height <= 0)
+        {
+            tile.ReleaseThumbnail();
+            return false;
+        }
+        double ratio = Math.Min((double)area.Width / size.Width, (double)area.Height / size.Height);
+        int w = Math.Max(1, (int)(size.Width * ratio)), h = Math.Max(1, (int)(size.Height * ratio));
+        var fit = new Rectangle(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h);
+        var dest = Rectangle.Intersect(fit, ClientRectangle);
+        if (dest.Width <= 0 || dest.Height <= 0)
+        {
+            tile.ReleaseThumbnail();
+            return false;
+        }
+        var src = Rectangle.FromLTRB(
+            (int)Math.Floor((dest.Left - fit.Left) * (double)size.Width / w),
+            (int)Math.Floor((dest.Top - fit.Top) * (double)size.Height / h),
+            (int)Math.Ceiling((dest.Right - fit.Left) * (double)size.Width / w),
+            (int)Math.Ceiling((dest.Bottom - fit.Top) * (double)size.Height / h));
+        if (tile.Destination == dest && tile.Source == src) return true;
+        var properties = new ThumbnailProperties {
+            Flags = 1 | 2 | 4 | 8, Opacity = 255, Visible = true,
+            Destination = new DesktopApi.Rect { Left = dest.Left, Top = dest.Top, Right = dest.Right, Bottom = dest.Bottom },
+            Source = new DesktopApi.Rect { Left = src.Left, Top = src.Top, Right = src.Right, Bottom = src.Bottom },
+        };
+        if (DwmUpdateThumbnailProperties(tile.Thumbnail, ref properties) != 0)
+        {
+            tile.ReleaseThumbnail();
+            return false;
+        }
+        tile.Destination = dest;
+        tile.Source = src;
+        return true;
     }
 
     private bool WithinHover(Point cursor)
@@ -307,15 +348,13 @@ internal sealed class WindowPreview : Form
         }
     }
 
-    private void Clear()
-    {
-        foreach (IntPtr preview in previews) DwmUnregisterThumbnail(preview);
-        previews.Clear();
-    }
-
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { Clear(); monitor.Dispose(); }
+        if (disposing)
+        {
+            monitor.Dispose();
+            foreach (var tile in tiles) tile.ReleaseThumbnail();
+        }
         base.Dispose(disposing);
     }
 }

@@ -2,15 +2,17 @@
 <h1 align="center">塘里</h1>
 <p align="center"><strong>在 Windows 桌面养一池鱼，看荷花开落，听雨落水面。</strong></p>
 <p align="center">
-  <a href="https://tangli-gifts-api.pages.dev/download/Tangli-v1.4.0-Setup.exe"><strong>下载 Windows 安装版</strong></a>
-  · <a href="https://tangli-gifts-api.pages.dev/download/Tangli-v1.4.0-Windows-x64.exe">便携版</a>
+  <a href="https://tangli-gifts-api.pages.dev/download/Tangli-v1.4.1-Setup.exe"><strong>下载 Windows 安装版</strong></a>
+  · <a href="https://tangli-gifts-api.pages.dev/download/Tangli-v1.4.1-Windows-x64.exe">便携版</a>
   · <a href="https://devin2255.github.io/tangli/download/">下载页</a>
-  · <a href="https://github.com/devin2255/tangli/releases/tag/v1.4.0">v1.4.0 更新说明</a>
+  · <a href="https://github.com/devin2255/tangli/releases/tag/v1.4.1">v1.4.1 更新说明</a>
 </p>
 
 ![塘里实际运行画面，雨点落在夏日池塘上，鱼群穿过荷叶间的水面](docs/screenshots/summer-rain.webp)
 
 按 `F11`，池塘就会铺到 Windows 桌面图标下面。平时让它随天气和时间变化，想互动时点一下水面投喂，也可以亲手画一条鱼放进去。
+
+**v1.4.1 更新** · 修复了在 Dock 展开多个文件夹窗口时，部分缩略图显示「预览暂不可用」的问题。
 
 ## v1.4.0 · 送你一条鱼
 
