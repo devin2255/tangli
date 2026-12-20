@@ -1,12 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="292" viewBox="0 0 760 292" role="img" aria-labelledby="title desc">
   <title id="title">塘里 Windows 安装包下载趋势</title>
-  <desc id="desc">截至 2026-12-20，GitHub 累计下载 901 次。曲线使用最近 90 天内记录的实际采样点。</desc>
+  <desc id="desc">截至 2026-12-21，GitHub 累计下载 901 次。曲线使用最近 90 天内记录的实际采样点。</desc>
   <rect x="0.5" y="0.5" width="759" height="291" rx="17" fill="#102c31" stroke="#295258"/>
   <g font-family="system-ui, 'Microsoft YaHei', sans-serif">
     <text x="32" y="37" fill="#dcebe7" font-size="16" font-weight="600">Windows 安装包下载量</text>
     <text x="32" y="80" fill="#79e1bb" font-size="34" font-weight="700">901</text>
     <text x="728" y="36" text-anchor="end" fill="#c2d8d5" font-size="13">GitHub 累计下载</text>
-    <text x="728" y="58" text-anchor="end" fill="#9dbcb9" font-size="12">截至 2026-12-20</text>
+    <text x="728" y="58" text-anchor="end" fill="#9dbcb9" font-size="12">截至 2026-12-21</text>
     <g fill="#9dbcb9" font-size="12">
       <path d="M86 231H724" stroke="#295258"/>
       <text x="74" y="235" text-anchor="end">0</text>
@@ -19,12 +19,12 @@
     <path d="M86 115H724" stroke="#295258"/>
       <text x="74" y="119" text-anchor="end">2,000</text>
       <text x="86.0" y="253" text-anchor="middle">11-25</text>
-    <text x="239.1" y="253" text-anchor="middle">12-01</text>
-    <text x="417.8" y="253" text-anchor="middle">12-08</text>
-    <text x="570.9" y="253" text-anchor="middle">12-14</text>
-    <text x="724.0" y="253" text-anchor="middle">12-20</text>
+    <text x="257.8" y="253" text-anchor="middle">12-02</text>
+    <text x="405.0" y="253" text-anchor="middle">12-08</text>
+    <text x="576.8" y="253" text-anchor="middle">12-15</text>
+    <text x="724.0" y="253" text-anchor="middle">12-21</text>
     </g>
-    <polyline points="86.0,210.8 111.5,203.5 137.0,200.4 162.6,198.8 188.1,197.7 213.6,195.7 239.1,195.6 264.6,193.7 290.2,191.7 315.7,188.5 341.2,188.2 366.7,188.0 392.2,186.7 417.8,185.2 443.3,183.9 468.8,183.2 494.3,182.9 519.8,180.1 545.4,180.1 570.9,180.0 596.4,179.3 621.9,179.2 647.4,179.0 673.0,178.9 698.5,178.9 724.0,178.7" fill="none" stroke="#79e1bb" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <polyline points="86.0,210.8 110.5,203.5 135.1,200.4 159.6,198.8 184.2,197.7 208.7,195.7 233.2,195.6 257.8,193.7 282.3,191.7 306.8,188.5 331.4,188.2 355.9,188.0 380.5,186.7 405.0,185.2 429.5,183.9 454.1,183.2 478.6,182.9 503.2,180.1 527.7,180.1 552.2,180.0 576.8,179.3 601.3,179.2 625.8,179.0 650.4,178.9 674.9,178.9 699.5,178.7 724.0,178.7" fill="none" stroke="#79e1bb" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
     <circle cx="724.0" cy="178.7" r="4.5" fill="#79e1bb" stroke="#102c31" stroke-width="2"/>
     <text x="32" y="274" fill="#9dbcb9" font-size="12">最近 90 天内的采样记录</text>
   </g>
