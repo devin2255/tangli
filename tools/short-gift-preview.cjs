@@ -8,7 +8,8 @@ const { pathToFileURL } = require("node:url");
 
 const host = "127.0.0.1:41874";
 const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript",
-  ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" };
+  ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp",
+  ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
 
 async function start(directory, workerPath, { now = Date.now } = {}) {
   const { default: worker } = await import(pathToFileURL(workerPath).href);
@@ -44,7 +45,7 @@ async function start(directory, workerPath, { now = Date.now } = {}) {
         return;
       }
       if (req.method !== "GET") return res.writeHead(405).end();
-      const rel = pathname === "/card/" ? "index.html" : /^\/card\/([a-z0-9.-]+)$/.exec(pathname)?.[1];
+      const rel = pathname === "/card/" ? "index.html" : /^\/card\/((?:lucky-egg\/)?[a-z0-9-]+\.[a-z0-9]+)$/i.exec(pathname)?.[1];
       const type = rel && types[path.extname(rel)];
       if (!type) return res.writeHead(404).end();
       const content = fs.readFileSync(path.join(directory, "card", rel));
@@ -72,7 +73,8 @@ async function main() {
     fs.writeFileSync(path.join(output, "sample.gz"), await codec.packLink({ ...fish, ...fish.gift }, fish.pixels));
     fs.copyFileSync(path.join(repo, "gift-worker/worker.mjs"), path.join(output, "worker.mjs"));
     fs.copyFileSync(__filename, path.join(output, "preview.cjs"));
-    fs.copyFileSync(path.join(repo, "dist/Tangli-Short-Gift-Test.exe"), path.join(output, "Tangli-Short-Gift-Test.exe"));
+    const portable = process.argv[4] ? path.resolve(process.argv[4]) : path.join(repo, "dist/Tangli-Short-Gift-Test.exe");
+    fs.copyFileSync(portable, path.join(output, "Tangli-Short-Gift-Test.exe"));
     fs.writeFileSync(path.join(output, "开始短链接验收.cmd"),
       '@echo off\r\nchcp 65001 >nul\r\nset "TANGLI_SHORT_GIFT_PREVIEW=1"\r\n' +
       'set "TANGLI_TEST_MODE=1"\r\nset "TANGLI_TEST_USER_DATA=%~dp0profile"\r\n' +

@@ -18,7 +18,7 @@ function localFrame(event, file) {
   } catch { return false; }
 }
 
-function register(fromPond, onDesktop) {
+function register(fromPond, onDesktop, createCard = options => new BrowserWindow(options)) {
   const preview = require("./package.json").localGiftPreview === true && process.env.TANGLI_SHORT_GIFT_PREVIEW === "1";
   const service = preview ? cloud.localEndpoint : cloud.endpoint;
   let active;
@@ -55,15 +55,16 @@ function register(fromPond, onDesktop) {
   handle("preview", pond, (event, data) => {
     if (focusExisting()) return null;
     if (!["send", "receive", "review", "duplicate"].includes(data?.mode) ||
-        typeof data.portrait !== "string" || !data.portrait.startsWith(pngPrefix) ||
-        data.portrait.length > 1600000) throw new Error("鱼卡生成失败");
+        ![data.portrait, data.sprite].every(src => typeof src === "string" &&
+          src.startsWith(pngPrefix) && src.length <= 1600000)) throw new Error("鱼卡生成失败");
     const owner = event.sender, parent = BrowserWindow.fromWebContents(owner);
     const area = screen.getDisplayMatching(parent.getBounds()).workArea;
-    const width = Math.min(area.width, 816), height = Math.min(area.height, 568);
-    const win = new BrowserWindow({
+    const width = Math.min(area.width, 910), height = Math.min(area.height, 656);
+    const win = createCard({
       width, height, x: area.x + Math.floor((area.width - width) / 2), y: area.y + Math.floor((area.height - height) / 2),
       ...(onDesktop() ? {} : { parent, modal: true }),
-      show: false, resizable: false, minimizable: false, maximizable: false, autoHideMenuBar: true, backgroundColor: "#f8f4e9",
+      show: false, resizable: false, minimizable: false, maximizable: false, autoHideMenuBar: true,
+      backgroundColor: data.openEgg ? "#074440" : "#f8f4e9",
       webPreferences: { preload: path.join(__dirname, "fish-gift-preload.js"), sandbox: true, nodeIntegration: false, contextIsolation: true },
     });
     active = { win, data };
@@ -102,28 +103,31 @@ function register(fromPond, onDesktop) {
   handle("reveal", card, () => {
     if (active.sentFile) shell.showItemInFolder(active.sentFile);
   });
-  handle("save", card, (_event, sender, note) => {
-    const { data } = active;
-    if (data.mode !== "send") throw new Error("请选择自己画的鱼");
-    return save(giftFilter, files.encode({ ...data, sender, note }, data.pixels));
-  });
-  handle("link", card, async (_event, sender, note, short) => {
+  handle("save", card, async (_event, sender, note, shape) => {
     const session = active, { data } = session;
     if (data.mode !== "send") throw new Error("请选择自己画的鱼");
-    const fields = { name: data.name, species: data.species, scale: data.scale, sender, note };
+    const filename = await save(giftFilter, files.encode({ ...data, sender, note, shape }, data.pixels));
+    if (filename) session.sentShape = GiftLink.shapeFor(shape);
+    return filename;
+  });
+  handle("link", card, async (_event, sender, note, short, selected) => {
+    const session = active, { data } = session;
+    if (data.mode !== "send") throw new Error("请选择自己画的鱼");
+    const shape = GiftLink.shapeFor(selected).id;
+    const fields = { name: data.name, species: data.species, scale: data.scale, sender, note, shape };
     let link;
     if (short === true) {
       const previous = session.shortLink;
-      if (previous && previous.sender === sender && previous.note === note) link = previous.url;
+      if (previous && previous.sender === sender && previous.note === note && previous.shape === shape) link = previous.url;
       else {
         link = await cloud.publish(await files.packLink(fields, data.pixels), service);
-        session.shortLink = { sender, note, url: link };
+        session.shortLink = { sender, note, shape, url: link };
       }
     } else {
       link = await files.encodeLink(fields, data.pixels);
     }
     if (active !== session) return null;
-    clipboard.writeText(GiftLink.message(link));
+    clipboard.writeText(GiftLink.message(link, shape));
     return link.length;
   });
   handle("picture", card, (_event, png) => {
@@ -133,7 +137,8 @@ function register(fromPond, onDesktop) {
     return save({ name: "鱼卡图片", extensions: ["png"] }, bytes);
   });
   handle("copy", card, () => {
-    clipboard.writeText("送你一条我画的鱼！把 .tanglifish 文件存到电脑，在塘里右键水面 → 自绘鱼 → 收鱼 → 选文件。\n下载塘里（Windows） " + GiftLink.download);
+    if (!active.sentFile) return null;
+    clipboard.writeText("我把手绘的小鱼藏进了" + active.sentShape.gift + "！把 .tanglifish 文件存到电脑，在塘里右键水面 → 自绘鱼 → 收鱼 → 选文件，看到小鱼后点「放进池塘」。\n下载塘里（Windows） " + GiftLink.download);
     return true;
   });
   ipcMain.on("fish-gift:done", (event, accept) => {

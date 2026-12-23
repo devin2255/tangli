@@ -2,22 +2,42 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
-  <title>塘里 · 送你一条鱼</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'">
+  <title>塘里 · 送鱼与收鱼</title>
   <link rel="stylesheet" href="fish-card.css">
+  <link rel="stylesheet" href="lucky-egg/egg.css">
   <script defer src="fish-species.js"></script>
+  <script defer src="gift-link.js"></script>
+  <script defer src="fish-art.js"></script>
+  <script defer src="fish-motion.js"></script>
   <script defer src="fish-card-art.js"></script>
   <script defer src="fish-card.js"></script>
 </head>
-<body>
+<body class="preparing">
   <main>
-    <canvas id="card" width="1080" height="1440" role="img" aria-label="鱼卡预览"></canvas>
+    <div class="card-preview">
+      <canvas id="card" width="1080" height="1440" role="img" aria-label="鱼卡预览"></canvas>
+      <button id="try-egg" hidden>
+        <svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true">
+          <circle fill="none" stroke="currentColor" stroke-width="1.5" cx="12" cy="12" r="9"/>
+          <path fill="currentColor" d="M10 7.7v8.6l6-4.3z"/>
+        </svg><span id="try-label">试捏好运蛋</span>
+      </button>
+    </div>
     <section>
       <span id="group"></span>
       <h1 id="title">正在打开鱼卡</h1>
       <p id="intro"></p>
       <fieldset id="actions" disabled>
         <div id="compose" hidden>
+          <fieldset id="shapes">
+            <legend>选择造型</legend>
+            <div class="shape-options">
+              <label><input type="radio" name="shape" value="egg" checked><img src="lucky-egg/choice-egg.png" alt="">好运蛋</label>
+              <label><input type="radio" name="shape" value="pod"><img src="lucky-egg/choice-pod.png" alt="">七子莲蓬</label>
+              <label><input type="radio" name="shape" value="lotus"><img src="lucky-egg/choice-lotus.png" alt="">初绽荷花</label>
+            </div>
+          </fieldset>
           <label for="sender">署名 <small>选填</small></label>
           <input id="sender" maxlength="12" placeholder="留空即可匿名" autocomplete="off">
           <label for="note">留句话 <small>选填</small> <small id="count"></small></label>
@@ -27,13 +47,13 @@
           <button id="link" class="primary">复制离线链接消息</button>
         </div>
         <div id="linked" hidden>
-          <div class="info">消息含鱼卡和正式版下载页两个链接。收鱼时，复制整条消息，点「自绘鱼 → 收鱼 → 粘贴并收下」。</div>
+          <div class="info">消息里有互动鱼卡和塘里下载页两个链接。朋友复制整条消息，在「自绘鱼 → 收鱼」点「粘贴并收下」，看到小鱼后点「放进池塘」。</div>
           <p id="link-length"></p>
           <button id="again" class="primary">再复制一次</button>
         </div>
         <div id="saved" hidden>
           <div class="info file"><strong id="filename"></strong><button id="reveal">打开所在文件夹</button></div>
-          <p>请把这个文件发给朋友。对方在塘里右键水面，打开「自绘鱼 → 收鱼 → 选文件」即可。</p>
+          <p>把文件发给朋友。对方在塘里右键水面，打开「自绘鱼 → 收鱼 → 选文件」，就能拆开这份礼物。</p>
           <button id="copy" class="primary">复制收鱼说明和下载链接</button>
         </div>
         <div id="receive" hidden>

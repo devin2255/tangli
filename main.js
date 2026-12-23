@@ -12,6 +12,7 @@ const { waitForUpdaterHandoff } = require("./update-handoff");
 const { createUpdaterLaunch } = require("./update-launch");
 const { matchDisplays, targetAt, normalizedPoint } = require("./desktop-layout");
 const { createDock } = require("./dock/controller");
+const { previews: timePreviews } = require("./web/pond-light");
 
 app.setName("塘里");
 const testUserData = process.env.TANGLI_TEST_MODE === "1" && process.env.TANGLI_TEST_USER_DATA;
@@ -60,7 +61,7 @@ const loginArgument = "--tangli-login";
 const previewChoices = {
   weather: ["auto", "clear", "wind", "rain", "snow", "drizzle"],
   season: ["auto", "spring", "summer", "autumn", "winter"],
-  time: ["auto", "dawn", "noon", "dusk", "night", "fast"],
+  time: timePreviews.map(([id]) => id),
   moon: ["auto", "crescent", "first", "full", "last", "waning"],
   music: ["auto", "show", "ring", "lotus", "heart", "double", "spiral"],
 };
@@ -522,7 +523,7 @@ async function showInstalledUpdateNotes(upToDate = false) {
 
 async function checkUpdates(interactive = false) {
   if (localPreview) {
-    if (interactive) await dialog.showMessageBox({ message: "鱼卡验收版使用独立数据，暂不检查正式版更新。" });
+    if (interactive) await dialog.showMessageBox({ message: "本地验收版使用独立数据，暂不检查正式版更新。" });
     return;
   }
   if (updatePhase === "ready") { if (interactive) await offerInstall(); return; }
@@ -1241,8 +1242,8 @@ ipcMain.handle("music:rhythm-enabled", (event, enabled) => {
 });
 ipcMain.handle("scene:preview-state", () => ({ ...previewState }));
 function updateDockTime() {
-  const previewHours = { dawn: 7, noon: 12, dusk: 18, night: 23 };
-  dockTools?.updateHour(previewHours[previewState.time] ?? pondHour);
+  const preview = timePreviews.find(([id]) => id === previewState.time);
+  dockTools?.updateHour(preview?.[2] ?? pondHour);
 }
 
 function fromPond(event) {

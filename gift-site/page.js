@@ -47,9 +47,9 @@ function animate(fish) {
   const g = el("swim").getContext("2d");
   const motion = PondFishMotion.create(47, 0);
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  let last = 0, t = 0;
+  let last = 0, t = 0, animation;
   function frame(now) {
-    if (!reduced.matches) requestAnimationFrame(frame);
+    if (!reduced.matches) animation = requestAnimationFrame(frame);
     if (last && now - last < 32 && !reduced.matches) return;
     const dt = Math.min(.06, (now - last) / 1000);
     t += dt;
@@ -67,6 +67,7 @@ function animate(fish) {
     g.restore();
   }
   frame(performance.now());
+  return () => cancelAnimationFrame(animation);
 }
 
 async function loadBase(item) {
@@ -82,6 +83,9 @@ async function loadBase(item) {
 async function openCard() {
   const url = location.href;
   const data = await readCard(url);
+  const shape = GiftLink.shapeFor(data.shape);
+  document.title = shape.name + " · 塘里";
+  el("play-egg").textContent = "重玩" + shape.name;
   const item = PondFish.species.find(f => f.id === data.species);
   const layer = document.createElement("canvas");
   layer.width = GiftLink.width;
@@ -93,7 +97,6 @@ async function openCard() {
   const fish = { ...PondFishArt.customLook(), species: item.id };
   if (!PondFishArt.buildCustomSprite(fish, layer, true)) throw new Error();
   paintCard(el("art"), art, null, data.name, item.name, data.sender, data.note);
-  animate(fish);
   el("title").textContent = "送你一条鱼";
   el("description").textContent = "把「" + data.name + "」养在你的 Windows 桌面上。";
   el("download").href = GiftLink.download;
@@ -102,14 +105,39 @@ async function openCard() {
     el("download").textContent = "下载塘里 · 本机验收版";
     el("notice").hidden = true;
   }
-  el("copy").onclick = async () => {
-    try { await navigator.clipboard.writeText(url); el("feedback").textContent = "已复制，回塘里就能收下。"; }
+  const copy = el("copy").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      el("copy").textContent = "已复制 · 再复制一次";
+      el("feedback").textContent = "已复制，回塘里就能收下。";
+    }
     catch { el("feedback").textContent = "请复制地址栏里的完整链接，或复制朋友发来的整条消息。"; }
   };
   el("paper").hidden = el("steps").hidden = false;
+  let stopCard;
+  async function play() {
+    const button = el("play-egg");
+    button.disabled = true;
+    stopCard?.();
+    el("feedback").textContent = "";
+    try {
+      const { openEgg } = await import("./lucky-egg/egg.js?v=shapes");
+      await openEgg({ purpose: "web", shape: shape.id, fish, name: data.name, sender: data.sender, note: data.note,
+        copy, download: el("download").href });
+    } catch {
+      el("feedback").textContent = shape.name + "暂时无法显示，仍可复制链接收鱼。";
+    }
+    document.body.classList.remove("preparing");
+    stopCard = animate(fish);
+    button.disabled = false;
+    if (el("feedback").textContent) el("feedback").scrollIntoView({ block: "nearest" });
+  }
+  el("play-egg").onclick = play;
+  await play();
 }
 window.addEventListener("hashchange", () => location.reload());
 openCard().catch(error => {
+  document.body.classList.remove("preparing");
   el("title").textContent = "鱼卡没能打开";
   const short = [GiftCloud.publicPrefix, GiftCloud.localPrefix].some(prefix => location.href.startsWith(prefix));
   el("description").textContent = short && /^鱼卡|^暂时/.test(error.message) ? error.message :

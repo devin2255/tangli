@@ -4,6 +4,7 @@
 
   const state = {
     effect: "clear",
+    overcast: false,
     wind: 0,
     tz: "Asia/Shanghai",
     hour: 12,
@@ -20,7 +21,7 @@
   let seasonCheckAt = 0;
 
   let canvas, ctx, W = 0, H = 0, dpr = 1;
-  let bg, tintedWater;
+  let bg, tintedWater, diffuseWater, weatherTint;
   let surface;
   let last = 0;
   let lastFrameWork = 0, leafCacheBudget = 0;
@@ -1124,6 +1125,7 @@
 
   function bakeBackground() {
     tintedWater = null;
+    diffuseWater = null;
     bg = document.createElement("canvas");
     bg.width = Math.max(1, W);
     bg.height = Math.max(1, H);
@@ -3292,10 +3294,10 @@
     return list;
   }
 
-  function drawFlakes(t) {
+  function drawFlakes(t, sky) {
     if (!flakes.length) return;
     const sceneScale = clamp(Math.sqrt(W * H / (1920 * 1080)), 1, 2);
-    const light = 1 - skyLight().night * 0.52;
+    const light = 1 - sky.night * 0.52;
     ctx.save();
     flakes.forEach((d) => {
       const size = d.size * sceneScale;
@@ -3313,16 +3315,10 @@
     ctx.restore();
   }
 
-  function refreshClock() {
+  function refreshClock(arc) {
     if (state.timeMode !== "auto") {
-      const arc = dayArc();
-      const fixed = {
-        dawn: arc.rise + 0.45,
-        noon: (arc.rise + arc.set) / 2,
-        dusk: arc.set - 0.3,
-        night: arc.set + 4,
-      }[state.timeMode];
-      if (fixed !== undefined) {
+      const fixed = arc[state.timeMode];
+      if (Number.isFinite(fixed)) {
         state.hour = fixed % 24;
         return;
       }
@@ -3342,43 +3338,20 @@
         timeZone: state.tz,
         hour: "2-digit",
         minute: "2-digit",
+        second: "2-digit",
         hourCycle: "h23",
       }).formatToParts(new Date()).forEach((p) => { parts[p.type] = p.value; });
-      state.hour = Number(parts.hour) + Number(parts.minute || 0) / 60;
+      state.hour = Number(parts.hour) + Number(parts.minute || 0) / 60 + Number(parts.second || 0) / 3600;
     } catch (err) {
       const d = new Date();
-      state.hour = d.getHours() + d.getMinutes() / 60;
+      state.hour = d.getHours() + d.getMinutes() / 60 + d.getSeconds() / 3600;
     }
   }
 
-  function dayArc() {
-    const month = new Date().getMonth();
-    const season = Math.cos(((month - 5) * Math.PI) / 6);
-    return { rise: 6.2 - season * 0.85, set: 18.15 + season * 0.95 };
-  }
-
   function skyLight() {
-    refreshClock();
-    const arc = dayArc();
-    const hour = state.hour;
-    const day = hour >= arc.rise && hour < arc.set;
-    const p = day ? clamp((hour - arc.rise) / (arc.set - arc.rise), 0, 1) : 0;
-    const alt = day ? Math.sin(p * Math.PI) : 0;
-    let night = 0;
-    if (hour < arc.rise - 0.7 || hour > arc.set + 0.7) night = 1;
-    else if (hour < arc.rise) night = clamp((arc.rise - hour) / 0.7, 0, 1);
-    else if (hour > arc.set) night = clamp((hour - arc.set) / 0.7, 0, 1);
-    return { day, p, alt, night, hour };
-  }
-
-  // The moon crosses the meridian about 50 minutes later each day: noon at new moon, midnight at full.
-  function moonSky(hour, phase) {
-    const span = 6.2;
-    let h = hour - (12 + phase * 24);
-    h -= Math.round(h / 24) * 24;
-    if (Math.abs(h) >= span) return null;
-    const q = (h + span) / (span * 2);
-    return { q, alt: Math.sin(q * Math.PI) };
+    const arc = PondLight.dayArc(seasonWeights ? seasonWeights.summer - seasonWeights.winter : 0);
+    refreshClock(arc);
+    return PondLight.resolve(arc, state.hour, state.effect, moonPhase(), state.overcast);
   }
 
   function waveAt(y, t) {
@@ -3414,50 +3387,78 @@
     return causticTile;
   }
 
-  function drawWaterSkin(t) {
-    if (!realistic) return;
-    const light = skyLight();
-    const day = clamp(1 - light.night * 0.82, 0.1, 1);
-    const clear = state.effect === "clear" || state.effect === "wind" ? 1 : 0.4;
+  function drawWaterSkin(t, light) {
     ctx.save();
     const wash = ctx.createLinearGradient(0, 0, 0, H);
     wash.addColorStop(0, "rgb(30, 196, 204)");
     wash.addColorStop(0.45, "rgb(0, 148, 176)");
     wash.addColorStop(1, "rgb(0, 86, 138)");
     ctx.globalCompositeOperation = "overlay";
-    ctx.globalAlpha = 0.68;
+    ctx.globalAlpha = light.open ? light.wash : light.wash * 0.6;
     ctx.fillStyle = wash;
     ctx.fillRect(0, 0, W, H);
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = "source-over";
+    ctx.restore();
+    if (!light.sun) return;
+    ctx.save();
     const tile = ensureCaustics();
     const s = tile.width;
     ctx.globalCompositeOperation = "screen";
     const ox = (t * 18) % s;
     const oy = (t * 11) % s;
-    ctx.globalAlpha = 0.07 * day * clear;
+    ctx.globalAlpha = 0.07 * light.sun;
     for (let y = -s; y < H + s; y += s) {
       for (let x = -s; x < W + s; x += s) ctx.drawImage(tile, x + ox, y + oy);
     }
     if (governor.profile.causticLayers > 1) {
-    const ox2 = ((-t * 14) % s + s) % s;
-    const oy2 = ((t * 8) % s + s) % s;
-    ctx.globalAlpha = 0.04 * day * clear;
-    for (let y = -s; y < H + s; y += s) {
-      for (let x = -s; x < W + s; x += s) ctx.drawImage(tile, x + ox2, y + oy2);
-    }
+      const ox2 = ((-t * 14) % s + s) % s;
+      const oy2 = ((t * 8) % s + s) % s;
+      ctx.globalAlpha = 0.04 * light.sun;
+      for (let y = -s; y < H + s; y += s) {
+        for (let x = -s; x < W + s; x += s) ctx.drawImage(tile, x + ox2, y + oy2);
+      }
     }
     ctx.restore();
   }
 
-  function drawLivingWater(t) {
+  // The bed photograph itself has sunlit caustics. Soften only that texture
+  // under cloud cover, once per background, never the fish or rain ripples.
+  function overcastBed(source) {
+    if (diffuseWater) return diffuseWater;
+    const scale = Math.min(1, 800 / Math.max(W, H));
+    diffuseWater = makeCanvas(W * scale, H * scale);
+    const g = diffuseWater.getContext("2d");
+    const { width, height } = diffuseWater;
+    // Retain dark stones against a diffuse base without restoring the bright mesh.
+    g.drawImage(source, 0, 0, width, height);
+    g.filter = "blur(4px) saturate(0.68) brightness(0.94)";
+    g.drawImage(source, 0, 0, width, height);
+    g.globalCompositeOperation = "darken";
+    g.filter = "saturate(0.68) brightness(1.03)";
+    g.drawImage(source, 0, 0, width, height);
+    return diffuseWater;
+  }
+
+  function drawLivingWater(t, light) {
     // The realistic pond background is already open water. Using the old
     // inpainted cover here leaves blurry summer-leaf silhouettes in winter.
     const src = realistic ? bg : (pondBase || bg);
     if (!src) return;
     if (realistic) {
-      ctx.drawImage(tintedWater || src, 0, 0, W, H);
-      drawWaterSkin(t);
+      const water = tintedWater || src;
+      ctx.drawImage(light.open ? water : overcastBed(water), 0, 0, W, H);
+      if (light.bed > 0) {
+        ctx.save();
+        if (light.open) {
+          ctx.globalAlpha = 0.09 * light.bed;
+          ctx.drawImage(src, 0, 0, W, H);
+        }
+        ctx.globalCompositeOperation = "multiply";
+        ctx.globalAlpha = light.bedShade;
+        ctx.fillStyle = "#8f9ca1";
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
+      drawWaterSkin(t, light);
       return;
     }
     ctx.save();
@@ -3469,7 +3470,6 @@
       ctx.drawImage(src, 0, sy, W, band, shift - 6, y, W + 12, band);
     }
     ctx.restore();
-    drawWaterSkin(t);
   }
 
   function drawBlooms() {
@@ -3552,12 +3552,14 @@
   function drawSunOnWater(t, light) {
     const p = light.p;
     const x = W * (0.08 + p * 0.84);
-    const warm = p < 0.22 ? [255, 176, 92] : p > 0.78 ? [255, 112, 58] : [255, 236, 196];
+    const early = clamp((0.28 - p) / 0.13, 0, 1);
+    const late = clamp((p - 0.72) / 0.15, 0, 1);
+    const warm = [255, Math.round(236 - 60 * early - 124 * late), Math.round(196 - 104 * early - 138 * late)];
     if (realistic) {
       drawClearSun(t, light, x, warm);
       return;
     }
-    const alpha = (0.1 + light.alt * 0.16) * (state.effect === "wind" ? 0.65 : 1);
+    const alpha = 0.1 + light.alt * 0.16;
     ctx.save();
     const veil = ctx.createLinearGradient(0, 0, W, 0);
     if (p < 0.35) {
@@ -3709,12 +3711,8 @@
   }
 
   function drawMoonOnWater(t, light) {
-    const phase = moonPhase();
-    const illum = (1 - Math.cos(phase * Math.PI * 2)) / 2;
-    if (illum < 0.025) return;
-    const sky = moonSky(light.hour, phase);
-    if (!sky) return;
-    const fade = clamp(sky.alt / 0.18, 0, 1) * clamp(light.night * 1.5, 0, 1);
+    const sky = light.moon;
+    const { phase, illum, fade } = sky;
     if (fade < 0.01) return;
     const low = clamp((0.4 - sky.alt) / 0.4, 0, 1);
     const R = Math.round(clamp(Math.min(W, H) * 0.026, 14, 26));
@@ -3766,50 +3764,151 @@
     ctx.globalAlpha = fade * (1 - low * 0.35);
     ctx.drawImage(moonFx.layer, lx, ly, lw, sz);
     ctx.restore();
+    const reflection = light.deep * illum * fade;
+    if (reflection > 0) {
+      drawLightPool(x, y0, H * 0.54, 0.68, 1.68, 0, "221,237,227", 0.084 * reflection);
+      drawReflections(t, x, y0, 0.55 * reflection, true);
+    }
   }
 
-  function drawDayNight(t) {
-    const light = skyLight();
-    const clearSky = state.effect === "clear" || state.effect === "wind";
-    if (clearSky && light.day && light.night < 0.85) drawSunOnWater(t, light);
-    const dusk = light.day ? Math.max(0, 0.22 - light.alt) : 0;
-    let veil = "rgba(0,0,0,0)";
-    let alpha = 0;
-    if (light.night > 0.05) {
-      const k = Math.min(1, light.night * (state.effect === "clear" ? 1 : 1.08));
-      const mix = (c) => Math.round(255 - k * (255 - c));
-      ctx.save();
-      ctx.globalCompositeOperation = "multiply";
-      ctx.fillStyle = "rgb(" + mix(70) + "," + mix(92) + "," + mix(128) + ")";
-      ctx.fillRect(0, 0, W, H);
-      ctx.globalCompositeOperation = "source-over";
-      ctx.fillStyle = "rgba(18,28,48," + (0.14 * k).toFixed(3) + ")";
-      ctx.fillRect(0, 0, W, H);
-      ctx.restore();
-    } else if (dusk > 0.02) {
-      const evening = light.p > 0.5;
-      alpha = dusk * 1.4;
-      veil = evening
-        ? "rgba(92,42,28," + (alpha * 0.55).toFixed(3) + ")"
-        : "rgba(255,168,110," + (alpha * 0.28).toFixed(3) + ")";
-    } else if (light.day && light.alt < 0.45 && light.p < 0.35) {
-      veil = "rgba(255,186,120,0.06)";
-    }
-    if (veil !== "rgba(0,0,0,0)") {
-      ctx.save();
-      ctx.fillStyle = veil;
-      ctx.fillRect(0, 0, W, H);
-      ctx.restore();
-    }
-    if (state.effect === "clear" && !light.day) drawMoonOnWater(t, light);
+  // Reuse small soft streaks instead of creating a gradient per glint per frame.
+  const glintSprites = new Map();
+  function glintSprite(color) {
+    if (glintSprites.has(color)) return glintSprites.get(color);
+    const sprite = makeCanvas(64, 12);
+    const g = sprite.getContext("2d");
+    g.scale(32, 6);
+    const fade = g.createRadialGradient(1, 1, 0, 1, 1, 1);
+    fade.addColorStop(0, "rgb(" + color + ")");
+    fade.addColorStop(1, "rgba(" + color + ",0)");
+    g.fillStyle = fade;
+    g.fillRect(0, 0, 2, 2);
+    glintSprites.set(color, sprite);
+    return sprite;
   }
 
-  function drawSeasonWater() {
+  const glints = Array.from({ length: 128 }, (_, i) => {
+    const depth = hash01(i + 9);
+    return {
+      depth,
+      offset: (hash01(i + 45.5) - 0.5) * (0.4 + 0.7 * hash01(i + 8.6)),
+      length: (2 + hash01(i + 8.2) * 10) * (1.17 - 0.6 * depth),
+      alpha: (0.24 + 0.76 * hash01(i + 1.75)) * (1 - depth) ** 1.45,
+      phase: hash01(i + 5.14) * Math.PI * 2,
+    };
+  });
+
+  function drawReflections(t, x, y, strength, moon) {
+    const sprite = glintSprite(moon ? "248,246,224" : "255,217,145");
+    const scale = clamp(H / 1080, 0.55, 2);
+    const count = governor.level > 0 ? 48 : moon ? 105 : glints.length;
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    for (let i = 0; i < count; i++) {
+      const g = glints[i];
+      const ripple = Math.sin(1.7 * t + g.phase + g.depth * 9);
+      const spread = moon ? 0.034 + 0.18 * g.depth : 0.079 + 0.24 * g.depth;
+      const gx = x + g.offset * W * spread + ripple * 3 * scale;
+      const gy = y + (0.055 + g.depth * 0.49) * H + 2 * scale * Math.cos(t + g.phase);
+      if (!inWater(gx, gy) || coverAt(gx, gy)) continue;
+      const half = scale * g.length * (1.62 + ripple * 0.23);
+      ctx.globalAlpha = strength * g.alpha * (0.8 + 0.2 * ripple);
+      ctx.drawImage(sprite, gx - half, gy - 2.5 * scale, half * 2, 5 * scale);
+    }
+    ctx.restore();
+  }
+
+  function drawLightPool(x, y, radius, sx, sy, angle, rgb, strength) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.scale(sx, sy);
+    const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, radius);
+    glow.addColorStop(0, "rgb(" + rgb + ")");
+    glow.addColorStop(1, "rgba(" + rgb + ",0)");
+    ctx.globalCompositeOperation = "screen";
+    ctx.globalAlpha = strength;
+    ctx.fillStyle = glow;
+    ctx.fillRect(-radius, -radius, radius * 2, radius * 2);
+    ctx.restore();
+  }
+
+  function washScene(color, opacity, blend = "source-over") {
+    ctx.save();
+    ctx.globalCompositeOperation = blend;
+    ctx.globalAlpha = opacity;
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  function drawDayNight(t, light) {
+    const { first, dawn, afternoon, slant, dusk, twilight, deep, tint } = light;
+    if (light.sun > 0) {
+      ctx.save();
+      ctx.globalAlpha = light.sun;
+      drawSunOnWater(t, light);
+      ctx.restore();
+    }
+    if (tint.some(channel => channel < 255)) {
+      washScene("rgb(" + tint.join(",") + ")", 1, "multiply");
+    }
+    if (first > 0) {
+      const blush = ctx.createLinearGradient(0, H * 0.24, W, H);
+      blush.addColorStop(0, "rgba(255,155,128,0.31)");
+      blush.addColorStop(0.5, "rgba(178,137,154,0.064)");
+      blush.addColorStop(1, "rgba(12,35,42,0.2)");
+      washScene(blush, first);
+      drawLightPool(W * 0.09, H * 0.33, W * 0.37, 1, 1, 0, "255,186,135", 0.172 * first);
+    }
+    if (dawn > 0) washScene("#ffa86e", 0.046 * dawn);
+    const sunX = W * (0.08 + 0.84 * light.p);
+    if (afternoon + slant > 0) {
+      const shade = ctx.createLinearGradient(0, H * 0.77, W, H * 0.37);
+      shade.addColorStop(0, "rgba(15,33,52," + (afternoon * 0.09 + slant * 0.23) + ")");
+      shade.addColorStop(0.35, "rgba(27,55,66," + (afternoon * 0.041 + slant * 0.11) + ")");
+      shade.addColorStop(0.72, "rgba(255,164,84," + (afternoon * 0.055 + slant * 0.114) + ")");
+      shade.addColorStop(1, "rgba(255,163,84," + (afternoon * 0.033 + slant * 0.094) + ")");
+      washScene(shade, 1);
+      drawLightPool(sunX, H * 0.44, W * 0.31, 0.95, 1.5, 0.34, "255,207,125", afternoon * 0.128 + slant * 0.22);
+    }
+    if (dusk > 0) {
+      const amber = ctx.createLinearGradient(0, 0, W, 0);
+      amber.addColorStop(0, "rgba(27,39,61,0.17)");
+      amber.addColorStop(0.38, "rgba(225,132,93,0.025)");
+      amber.addColorStop(0.69, "rgba(253,114,67,0.2)");
+      amber.addColorStop(0.89, "rgba(255,142,91,0.37)");
+      amber.addColorStop(1, "rgba(246,144,66,0.14)");
+      washScene(amber, dusk);
+      drawLightPool(W * 0.8, H * 0.36, W * 0.4, 1, 1, 0, "255,186,124", 0.205 * dusk);
+    }
+    if (light.sun > 0 && afternoon + slant + dusk > 0) {
+      drawReflections(t, sunX - 0.035 * W, H * 0.19,
+        (afternoon * 0.62 + slant * 0.91 + dusk * 0.59) * light.sun, false);
+    }
+    if (twilight > 0) {
+      const ember = ctx.createLinearGradient(0, H, W, H * 0.32);
+      ember.addColorStop(0, "rgba(26,33,51,0.14)");
+      ember.addColorStop(0.4, "rgba(136,87,105,0.062)");
+      ember.addColorStop(1, "rgba(247,145,89,0.185)");
+      washScene(ember, twilight);
+    }
+    if (deep > 0) {
+      washScene("#0a1313", 0.061 * deep);
+      const shade = ctx.createRadialGradient(W * 0.48, H * 0.44, 0, W * 0.48, H * 0.44, W * 0.635);
+      shade.addColorStop(0, "rgba(4,12,13,0)");
+      shade.addColorStop(1, "rgba(3,11,13,0.41)");
+      washScene(shade, deep);
+    }
+    if (light.moon) drawMoonOnWater(t, light);
+  }
+
+  function drawSeasonWater(light) {
     const w = seasonWeights;
     if (!w) return;
     ctx.save();
     if (w.autumn > 0.01) { ctx.fillStyle = "rgba(115,99,50," + (w.autumn * 0.055).toFixed(3) + ")"; ctx.fillRect(0, 0, W, H); }
-    if (w.winter > 0.01) { ctx.fillStyle = "rgba(76,119,142," + (w.winter * 0.16).toFixed(3) + ")"; ctx.fillRect(0, 0, W, H); }
+    if (w.winter > 0.01) { ctx.fillStyle = "rgba(76,119,142," + (w.winter * (0.16 - 0.1 * light.night)).toFixed(3) + ")"; ctx.fillRect(0, 0, W, H); }
     if (w.spring > 0.01) { ctx.fillStyle = "rgba(168,211,155," + (w.spring * 0.035).toFixed(3) + ")"; ctx.fillRect(0, 0, W, H); }
     const freezing = state.effect === "snow" || (Number.isFinite(state.temperature) && state.temperature <= 0);
     if (freezing && w.winter > 0.01) {
@@ -4015,16 +4114,24 @@
 
   let meshReady = false;
   function drawScene(t, dt) {
+    const light = skyLight();
+    // White mist and snow veils should darken along with the pond beneath them.
+    if (weatherTint) {
+      const pale = state.effect === "fog" || state.effect === "drizzle" || state.effect === "snow";
+      const opacity = String(1 - Math.round(light.night * (pale ? 60 : 20)) / 100);
+      if (weatherTint.style.opacity !== opacity) weatherTint.style.opacity = opacity;
+    }
     ctx.clearRect(0, 0, W, H);
     const moving = leafS > 0.01 && pondBase && leafPieces.length;
     if (bg) {
       if (!realistic) ctx.drawImage(moving ? pondBase : bg, 0, 0, W, H);
-      drawLivingWater(t);
-      drawSeasonWater();
+      drawLivingWater(t, light);
+      drawSeasonWater(light);
     }
 
-    if (!realistic) {
+    if (!realistic && light.sun > 0) {
       ctx.save();
+      ctx.globalAlpha = light.sun;
       ctx.globalCompositeOperation = "screen";
       for (let i = 0; i < 18; i++) {
         const x = (Math.sin(t * 0.35 + i * 1.7) * 0.5 + 0.5) * W;
@@ -4107,8 +4214,8 @@
       ctx.fill();
       ctx.restore();
     });
-    drawDayNight(t);
-    drawFlakes(t);
+    drawDayNight(t, light);
+    drawFlakes(t, light);
     if (flash > 0) {
       const f = flash * (0.6 + 0.4 * Math.abs(Math.sin(flash * 18)));
       ctx.fillStyle = "rgba(235,242,255," + (f * 0.32).toFixed(3) + ")";
@@ -4247,6 +4354,7 @@
   function init(el) {
     canvas = el;
     ctx = canvas.getContext("2d");
+    weatherTint = document.getElementById("tint");
     try { governor.setMode(localStorage.getItem(performanceKey) || "auto"); } catch (_) { governor.setMode("auto"); }
     tipEl = document.getElementById("tip");
     buildWeatherArt();
@@ -4360,9 +4468,9 @@
     setAtmosphere(next) {
       if (next.effect) {
         state.effect = next.effect;
+        state.overcast = next.overcast === true;
         state.wind = Number(next.wind) || 0;
-        const tint = document.getElementById("tint");
-        if (tint) tint.className = state.effect;
+        if (weatherTint) weatherTint.className = state.effect;
       }
       if (next.tz) state.tz = next.tz;
       if ("latitude" in next) state.latitude = Number.isFinite(next.latitude) ? next.latitude : null;
@@ -4388,7 +4496,10 @@
     getRanking,
     getCustoms,
     locateGift,
-    hasGift(id) { return fishes.some(f => f.custom && f.gift?.id === id); },
+    hasGift(id, shape) {
+      return fishes.some(f => f.custom && f.gift?.id === id &&
+        (shape === undefined || (f.gift.shape || "egg") === shape));
+    },
     customPaint(num) {
       const f = fishes.find(f => f.custom && f.num === num);
       if (!f || !f.sprite || f.v === 1) throw new Error("鱼形还没准备好，请稍后重试");

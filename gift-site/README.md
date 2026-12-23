@@ -1,6 +1,22 @@
 # 塘里公开鱼卡与桌面验收
 
-分享消息包含公开鱼卡和 Windows 正式版下载页两个链接。浏览器可以直接看鱼卡，塘里 v1.4.0 起支持复制整条消息收鱼。默认短链接通过下文的加密存储服务读取画稿；离线链接把完整画稿放在 URL 片段里，也可以另存为 `.tanglifish` 文件。拿到链接的人都能看到鱼、署名和留言。
+分享消息包含互动鱼卡和 Windows 正式版下载页两个链接。塘里 v1.4.0 起支持复制整条消息收鱼，v1.5.0 起支持在桌面选择、拆开和重玩三种礼物。默认短链接通过下文的加密存储服务读取画稿，离线链接把完整画稿放在 URL 片段里，也可以另存为 `.tanglifish` 文件。拿到链接的人都能看到鱼、署名和留言。
+
+## 一捏有鱼
+
+在「自绘鱼 → 我画的 → 送给朋友」选择造型，写上署名和留言。点击鱼卡下方的按钮可以试玩，返回编辑会保留草稿。预览不会上传画稿。
+
+| 造型 | 玩法 |
+| --- | --- |
+| 好运蛋 | 从边缘往里揉几次，或用两指反复捏合。出现最后的提示时，深捏并保持约半秒。 |
+| 七子莲蓬 | 按住或向下划破七颗莲子，顺序自选。再从边缘向里捏紧莲蓬，保持约半秒。 |
+| 初绽荷花 | 按住花瓣向外掰。掰开五瓣后，荷花绽放，小鱼在花心的水珠里游动。 |
+
+松手会留下压痕。长按下方按钮可以自动打开，右上角可以重新开始或直接查看鱼卡。
+
+网页上可以预览小鱼入水。想在桌面上养鱼，点「复制收鱼链接」，或复制朋友发来的整条消息。在塘里右键水面，进入「自绘鱼 → 收鱼」，点「粘贴并收下」或「选文件」。点「放进池塘」才会保存。收下后可以在「朋友送的」里按原造型重玩、导出图片或定位。
+
+网页与客户端共用 `web/lucky-egg/` 下的动画、音效和素材。标题字体来自 Ma Shan Zheng，许可见 [OFL.txt](../web/lucky-egg/OFL.txt)。静态网页需要重新生成并部署才能显示新造型。短链接、离线链接和文件都保留所选造型。旧礼物默认显示好运蛋，旧版客户端仍能照常收鱼。只改造型不会改变礼物编号。重复粘贴原礼物会定位到原来的鱼，换造型再送则能体验新造型，池塘里仍然只有一条。
 
 ## 生成验收目录
 
@@ -63,3 +79,11 @@ node tools/short-gift-preview.cjs --stage dist/short-gift-preview
 ```
 
 打开该目录中的「开始短链接验收.cmd」。脚本会启动环回地址的预览服务并打开示例鱼卡与验收版。测试礼物只保存在预览进程的内存里，关闭窗口后，本机短链接会失效。现有离线链接仍可使用。
+
+也可以指定单独的验收包和全新输出目录，在本机测试短链接、三款网页互动和客户端放养。以下命令使用上方 `fish-gift-smoke.cjs` 生成的示例素材。
+
+```powershell
+npm run dist -- --config.directories.output=dist/lucky-egg-build --config.extraMetadata.localGiftPreview=true --config.portable.artifactName=Tangli-Lucky-Egg.exe --publish never
+node tools/short-gift-preview.cjs --stage dist/lucky-egg-acceptance dist/lucky-egg-build/Tangli-Lucky-Egg.exe
+.\node_modules\.bin\electron.cmd test/fish-gift-smoke.cjs dist/lucky-egg-build/win-unpacked/resources/app.asar --short-preview dist/lucky-egg-acceptance
+```

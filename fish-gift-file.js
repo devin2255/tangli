@@ -41,10 +41,13 @@ function decode(buf) {
 }
 
 function giftFrom(data) {
-  // Stable across renames, re-exports and gzip metadata. Not an author signature.
-  const id = createHash("sha256").update(JSON.stringify(data)).digest("hex");
+  // Wrapping is presentation only. Keep IDs stable across old/new readers,
+  // different wrappings, re-exports and gzip metadata.
+  const { shape, ...identity } = data;
+  const id = createHash("sha256").update(JSON.stringify(identity)).digest("hex");
   return { name: data.name, species: data.species, scale: data.scale,
-    pixels: new Uint8Array(Buffer.from(data.paint, "base64")), gift: { id, sender: data.sender, note: data.note } };
+    pixels: new Uint8Array(Buffer.from(data.paint, "base64")),
+    gift: { id, sender: data.sender, note: data.note, ...(shape ? { shape } : {}) } };
 }
 
 // Link v1: 12-byte checksum + Brotli(RGBA bytes | UTF-8 JSON). Avoid

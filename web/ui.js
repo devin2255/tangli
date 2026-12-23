@@ -26,14 +26,7 @@
     ["winter", "冬天"],
   ];
 
-  const TIMES = [
-    ["auto", "跟随时间"],
-    ["dawn", "清晨"],
-    ["noon", "正午"],
-    ["dusk", "傍晚"],
-    ["night", "深夜"],
-    ["fast", "快进一夜"],
-  ];
+  const TIMES = PondLight.previews;
 
   const MOONS = [
     ["auto", "跟随日期"],
@@ -201,9 +194,8 @@
     const wind = report && report.current ? report.current.wind_speed_10m : 0;
     let effect = demo === "auto" ? weatherEffect(code) : demo;
     if (demo === "auto" && effect === "clear" && wind >= 32) effect = "wind";
-    if (effect === "fog") effect = "fog";
     const temperature = report && report.current && report.current.temperature_2m;
-    Pond.setAtmosphere({ effect: effect === "fog" ? "fog" : effect, wind: demo === "wind" ? 40 : wind,
+    Pond.setAtmosphere({ effect, overcast: demo === "auto" && code === 3, wind: demo === "wind" ? 40 : wind,
       tz: (place && place.tz) || "Asia/Shanghai", latitude: place ? place.lat : null,
       temperature: temperature == null ? null : Number(temperature) });
   }
@@ -627,11 +619,17 @@
       await Pond.whenCustomFishArtReady(species);
       const preview = document.createElement("canvas");
       preview.width = 756; preview.height = 336;
-      if (!Pond.drawCustomFishPreview(preview.getContext("2d"), preview, layer, species)) throw new Error("鱼形加载失败，请稍后重试");
+      const sprite = Pond.drawCustomFishPreview(preview.getContext("2d"), preview, layer, species);
+      if (!sprite) throw new Error("鱼形加载失败，请稍后重试");
       closeOverlay("overlay-koi");
-      if (paste !== "accept") {
+      // A new wrapping can be played even if the same fish already lives here.
+      // Pasting the same wrapping again keeps the shortcut to locate the fish.
+      const rewrapped = mode === "duplicate" && !Pond.hasGift(gift.id, gift.shape || "egg");
+      if (mode !== "duplicate" || rewrapped || paste !== "accept") {
         const pixels = mode === "send" ? new Uint8Array(g.getImageData(0, 0, layer.width, layer.height).data.buffer) : undefined;
-        const result = await fishGifts.preview({ mode, name, species, scale, gift, pixels, portrait: preview.toDataURL() });
+        const result = await fishGifts.preview({ mode, name, species, scale, gift, pixels,
+          openEgg: (mode === "receive" || rewrapped) && paste !== "preview",
+          sprite: sprite.toDataURL(), portrait: preview.toDataURL() });
         if (result?.error) throw new Error(result.error);
         if (result !== true || !gift) return;
       }

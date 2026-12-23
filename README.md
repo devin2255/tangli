@@ -2,23 +2,34 @@
 <h1 align="center">塘里</h1>
 <p align="center"><strong>在 Windows 桌面养一池鱼，看荷花开落，听雨落水面。</strong></p>
 <p align="center">
-  <a href="https://tangli-gifts-api.pages.dev/download/Tangli-v1.4.1-Setup.exe"><strong>下载 Windows 安装版</strong></a>
-  · <a href="https://tangli-gifts-api.pages.dev/download/Tangli-v1.4.1-Windows-x64.exe">便携版</a>
+  <a href="https://tangli-gifts-api.pages.dev/download/Tangli-v1.5.0-Setup.exe"><strong>下载 Windows 安装版</strong></a>
+  · <a href="https://tangli-gifts-api.pages.dev/download/Tangli-v1.5.0-Windows-x64.exe">便携版</a>
   · <a href="https://devin2255.github.io/tangli/download/">下载页</a>
-  · <a href="https://github.com/devin2255/tangli/releases/tag/v1.4.1">v1.4.1 更新说明</a>
+  · <a href="https://github.com/devin2255/tangli/releases/tag/v1.5.0">v1.5.0 更新说明</a>
 </p>
 
 ![塘里实际运行画面，雨点落在夏日池塘上，鱼群穿过荷叶间的水面](docs/screenshots/summer-rain.webp)
 
 按 `F11`，池塘就会铺到 Windows 桌面图标下面。平时让它随天气和时间变化，想互动时点一下水面投喂，也可以亲手画一条鱼放进去。
 
-**v1.4.1 更新** · 修复了在 Dock 展开多个文件夹窗口时，部分缩略图显示「预览暂不可用」的问题。
+## v1.5.0 · 一捏有鱼
 
-## v1.4.0 · 送你一条鱼
+把一条亲手画的鱼藏进好运蛋、七子莲蓬或初绽荷花，写句祝福送给朋友。打开「自绘鱼 → 我画的 → 送给朋友」，选好造型就能先试玩。朋友在手机或电脑上点开链接，就能拆开这份礼物。[试着捏开「小满」的好运蛋](https://devin2255.github.io/tangli/)
 
-给自己画的鱼写句留言，把鱼卡分享给朋友。手机点开就能看鱼游动。在 Windows 版塘里，复制整条消息，右键水面 → **自绘鱼 → 收鱼 → 粘贴并收下**，就能把它养进自己的池塘。[打开「小满」示例鱼卡](https://devin2255.github.io/tangli/)
+| 好运蛋 | 七子莲蓬 | 初绽荷花 |
+| --- | --- | --- |
+| ![锦鲤纹好运蛋](docs/screenshots/gift-egg.png) | ![七子莲蓬](docs/screenshots/gift-pod.png) | ![初绽荷花](docs/screenshots/gift-lotus.png) |
+| 从边缘往里揉，松手会留下压痕。 | 按开七颗莲子，再捏紧莲蓬。 | 向外掰开五片花瓣，让小鱼从花心游出来。 |
 
-这一版也重画了冬季的雪花。打开「池畔小记」的天气与季节演示，选择「冬天」和「下雪」，近处能看见翻转的六角雪晶。
+想养到自己的桌面上，复制整条消息，在塘里右键水面 → **自绘鱼 → 收鱼 → 粘贴并收下**，拆开后点「放进池塘」。在「朋友送的」里还能重玩，池塘里不会多出重复的鱼。
+
+## 从斜阳到月夜
+
+展开「池畔小记」，点击太阳图标，在「时间演示」里选择黎明、午后、斜阳或薄暮，或让池塘跟随时间自然变化。晴天的余晖从荷叶上慢慢退去，月影落进深青色的水里。雨雪、雾天和阴天会收起直射光与月影。
+
+| 夏日傍晚 | 满月之夜 |
+| --- | --- |
+| ![落日照亮池塘右侧的荷叶](docs/screenshots/pond-dusk.webp) | ![月下的鱼群与水面银光](docs/screenshots/pond-moon.webp) |
 
 ![冬日正午的桌面鱼塘，六角雪晶飘过枯荷和游鱼](docs/screenshots/winter-snow.webp)
 

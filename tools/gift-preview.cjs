@@ -6,7 +6,13 @@ const path = require("node:path");
 const http = require("node:http");
 const { spawn } = require("node:child_process");
 
-const assets = ["fish-species.js", "fish-art.js", "fish-motion.js", "fish-card-art.js", "fish-card.svg", "gift-link.js", "gift-cloud.js"];
+// Explicitly stage only the shared renderer and its licensed runtime assets.
+const eggAssets = ["body.js", "canvas.js", "dialog.js", "effects.js", "egg.css", "egg.js", "fish.js",
+  "pod.js", "bloom.js", "surface.js", "wax.js", "wax-canvas.js",
+  "math.js", "render.js", "shaders.js", "shell.js", "sound.js", "title.woff2", "OFL.txt",
+  "koi.webp", "leaf.webp", "pond.webp"].map(file => "lucky-egg/" + file);
+const assets = ["fish-species.js", "fish-art.js", "fish-motion.js", "fish-card-art.js", "fish-card.svg",
+  "gift-link.js", "gift-cloud.js", ...eggAssets];
 const sprites = ["goldfish", "crucian", "grasscarp", "ranchu", "guppy", "betta"].map(id => "sprite-" + id + ".png");
 const page = ["index.html", "page.css", "page.js"];
 const setup = "Tangli-Fish-Card-Setup.exe";
@@ -14,7 +20,7 @@ const sample = "小满的送鱼消息.txt";
 
 function stageCard(dest) {
   const root = path.resolve(__dirname, "..");
-  fs.mkdirSync(path.join(dest, "card"), { recursive: true });
+  fs.mkdirSync(path.join(dest, "card", "lucky-egg"), { recursive: true });
   for (const [dir, files] of [["web", assets], ["gift-site", page], ["dist/gift-test", sprites]]) {
     for (const file of files) fs.copyFileSync(path.join(root, dir, file), path.join(dest, "card", file));
   }
@@ -62,12 +68,13 @@ function serve(dest) {
   routes.set("/card/", "card/index.html");
   routes.set("/" + setup, setup);
   const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png",
-    ".svg": "image/svg+xml", ".exe": "application/octet-stream" };
+    ".svg": "image/svg+xml", ".exe": "application/octet-stream", ".webp": "image/webp", ".woff2": "font/woff2",
+    ".txt": "text/plain; charset=utf-8" };
   const server = http.createServer((req, res) => {
     if (req.headers.host !== addr.host || !["GET", "HEAD"].includes(req.method)) return res.writeHead(403).end();
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'");
     if (req.url === "/") {
       return res.writeHead(200, { "Content-Type": types[".html"] }).end(`<!doctype html>
         <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
