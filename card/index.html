@@ -2,20 +2,24 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#074440">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://tangli-gifts-api.pages.dev; base-uri 'none'; form-action 'none'">
-  <title>送你一条鱼 · 塘里</title>
-  <link rel="stylesheet" href="page.css">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self' https://tangli-gifts-api.pages.dev; base-uri 'none'; form-action 'none'">
+  <title>一捏有鱼 · 塘里</title>
+  <link rel="stylesheet" href="page.css?v=egg">
+  <link rel="stylesheet" href="lucky-egg/egg.css?v=shapes">
+  <link rel="modulepreload" href="lucky-egg/egg.js?v=shapes">
   <script src="fish-species.js" defer></script>
   <script src="fish-art.js" defer></script>
   <script src="fish-motion.js" defer></script>
   <script src="fish-card-art.js" defer></script>
-  <script src="gift-link.js?v=download2" defer></script>
+  <script src="gift-link.js?v=shapes" defer></script>
   <script src="gift-cloud.js" defer></script>
-  <script src="page.js?v=3" defer></script>
+  <script src="page.js?v=shapes" defer></script>
 </head>
-<body>
+<body class="preparing">
+  <div id="waiting" role="status">正在打开礼物…</div>
   <main>
     <div id="paper" hidden>
       <canvas id="art" width="1080" height="1440" role="img"></canvas>
@@ -26,9 +30,10 @@
       <h1 id="title">正在打开鱼卡</h1>
       <p id="description"></p>
       <div id="steps" hidden>
-        <button id="copy">复制鱼卡链接</button>
-        <p>复制链接，在 Windows 版塘里右键水面 → 自绘鱼 → 收鱼，点<strong>「粘贴并收下」</strong>。也可以复制朋友发来的整条消息。</p>
-        <small id="notice">手机和电脑都能看鱼卡。把鱼养进桌面池塘需要塘里 v1.4.0 或更高版本。</small>
+        <button id="copy">复制收鱼链接</button>
+        <button id="play-egg">再玩一次</button>
+        <p>复制链接或朋友发来的整条消息，在 Windows 版塘里右键水面 → 自绘鱼 → 收鱼，点<strong>「粘贴并收下」</strong>。打开礼物，看到小鱼后点「放进池塘」。</p>
+        <small id="notice">网页可以预览入塘。塘里 v1.4.0 起支持收鱼，v1.5.0 起可在桌面拆开和重玩礼物。</small>
       </div>
       <a href="../download/" id="download" target="_blank" rel="noopener noreferrer">下载塘里 <span>Windows x64</span></a>
       <div id="feedback" role="status"></div>

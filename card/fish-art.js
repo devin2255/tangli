@@ -383,7 +383,9 @@ const PondFishArt = (() => {
     if (species === "koi") drawPectorals(g, look, 0);
     g.drawImage(look.sprite, KOI.x0, -KOI.hh, KOI.x1 - KOI.x0, KOI.hh * 2);
     g.restore();
-    return true;
+    // The gift animation needs the same painted body before the preview's
+    // shadow and (for koi) animated pectoral fins have been composited.
+    return look.sprite;
   }
 
   function makeShadow(src, blur) {

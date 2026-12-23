@@ -1,0 +1,574 @@
+@font-face {
+  font-family: Shan;
+  src: url(./title.woff2) format("woff2");
+  font-display: swap;
+}
+html:has(#lucky-egg[open]) {
+  overflow: hidden;
+}
+#lucky-egg {
+  color-scheme: dark;
+  --milk: #fffae3;
+  --unit: min(1vh, 1.5vw);
+  --top: max(21px, env(safe-area-inset-top));
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  padding: 0;
+  line-height: 1.35;
+  margin: 0;
+  background: #074440;
+  color: var(--milk);
+  font-family: "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  isolation: isolate;
+  touch-action: none;
+}
+#lucky-egg * {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#lucky-egg [hidden] {
+  display: none !important;
+}
+#lucky-egg canvas,
+#lucky-egg .shade {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  border-radius: 0;
+  background: transparent;
+  transform: none;
+  box-shadow: none;
+}
+#lucky-egg .shade {
+  background: linear-gradient(
+    180deg,
+    rgba(1, 31, 27, 0.28),
+    transparent 28%,
+    transparent 72%,
+    rgba(1, 32, 29, 0.28)
+  );
+  box-shadow: inset 0 0 13vmin rgba(0, 26, 26, 0.22);
+}
+#lucky-egg header {
+  z-index: 2;
+  letter-spacing: 0;
+  color: var(--milk);
+  display: flex;
+  position: absolute;
+  align-items: center;
+  justify-content: space-between;
+  top: var(--top);
+  left: max(3vw, 20px);
+  right: max(3vw, 20px);
+  pointer-events: none;
+}
+#lucky-egg .brand {
+  font:
+    clamp(26px, 3.6vh, 42px)/1 Shan,
+    KaiTi,
+    serif;
+  letter-spacing: 0.09em;
+  display: flex;
+  align-items: center;
+  text-shadow: 0 2px 7px #002f29a0;
+  gap: 9px;
+}
+#lucky-egg .brand svg {
+  width: 1.16em;
+  height: 1.16em;
+  filter: drop-shadow(0 2px 4px #0a312574);
+}
+#lucky-egg .tools {
+  display: flex;
+  gap: 12px;
+  pointer-events: auto;
+}
+:where(#lucky-egg) button,
+:where(#lucky-egg) a {
+  border-radius: 0;
+  margin: 0;
+  width: auto;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  cursor: pointer;
+  touch-action: none;
+  background: none;
+}
+#lucky-egg button:hover,
+#lucky-egg a:hover {
+  background-color: transparent;
+}
+#lucky-egg button:focus-visible {
+  outline: 2px solid #fff4c3;
+  outline-offset: 5px;
+}
+#lucky-egg .tools button {
+  width: clamp(40px, 5.2vh, 52px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid #fff5c780;
+  background: #062e2c66;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 2px 8px #0022221a;
+  transition:
+    transform 0.2s,
+    background-color 0.2s;
+}
+#lucky-egg .tools button:hover {
+  background-color: #073b39b8;
+  transform: translateY(-2px);
+}
+#lucky-egg .tools svg {
+  width: 52%;
+  height: 52%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#egg-audio[aria-pressed="true"] .off,
+#egg-audio[aria-pressed="false"] .on {
+  display: none;
+}
+#lucky-egg .intro {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 7.3%;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  text-align: center;
+  filter: drop-shadow(0 3px 9px #062e29a8);
+}
+#lucky-egg h1 {
+  position: relative;
+  font:
+    normal clamp(38px, calc(8.4 * var(--unit)), 130px)/1.14 Shan,
+    KaiTi,
+    STKaiti,
+    serif;
+  letter-spacing: 0.06em;
+  padding-left: 0.06em;
+  margin: 0;
+  background: linear-gradient(165deg, #fffdf0 24%, #fff0bd 67%, #f9d996);
+  color: transparent;
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+#lucky-egg .seal {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  right: -0.96em;
+  top: 0.1em;
+  font:
+    normal 0.33em/1 Shan,
+    KaiTi,
+    serif;
+  transform: rotate(7deg);
+  color: #ffedbb;
+  background: #b53822;
+  border-radius: 28% 23% 19% 25%;
+  box-shadow:
+    0 0 0 2px #b53822,
+    inset 0 0 0 1px #ffdab1d1;
+  width: 1.15em;
+  height: 1.2em;
+  letter-spacing: 0;
+}
+#story {
+  margin: 0.85em 0 0;
+  font:
+    clamp(14px, calc(2.08 * var(--unit)), 28px)/1.64 "Songti SC",
+    SimSun,
+    serif;
+  letter-spacing: 0.17em;
+  color: #fff8d9;
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  white-space: pre-line;
+}
+#story::before,
+#story::after {
+  content: "";
+  height: 1px;
+  width: 2.7em;
+  background: linear-gradient(90deg, transparent, #f1dba2);
+}
+#story::after {
+  transform: rotate(180deg);
+}
+#lucky-egg #controls {
+  position: absolute;
+  bottom: max(4.3%, env(safe-area-inset-bottom));
+  width: 96%;
+  pointer-events: none;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  white-space: nowrap;
+}
+#cta {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  gap: 0.62em;
+  min-width: 10.5em;
+  height: 2.92em;
+  padding: 0 1.8em;
+  border-radius: 4em;
+  color: #553711;
+  border: 1.5px solid #ffefb5;
+  font:
+    600 clamp(16px, calc(2.35 * var(--unit)), 32px)/1.1 "Songti SC",
+    SimSun,
+    serif;
+  letter-spacing: 0.13em;
+  background: linear-gradient(#fff4cd 0%, #ffdea1 60%, #f4c47c);
+  box-shadow:
+    0 4px 24px #001d2666,
+    inset 0 1px #fff;
+  transition:
+    transform 0.16s,
+    filter 0.28s;
+}
+#cta::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border: 1px solid #ad752955;
+  border-radius: inherit;
+}
+#cta::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: 0 0 28px #ffdd875c;
+  border-radius: inherit;
+  animation: warm 3.4s ease-in-out alternate infinite;
+}
+#cta:hover {
+  filter: brightness(1.07);
+}
+#cta:active,
+#lucky-egg.pressed #cta {
+  transform: scale(0.952);
+  filter: brightness(1.1);
+}
+#cta svg {
+  width: 1.26em;
+  height: 1.26em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+#hint {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: clamp(12px, calc(1.62 * var(--unit)), 20px);
+  margin: 1.05em 0 0;
+  letter-spacing: 0.13em;
+  text-shadow:
+    0 1px 5px #003636,
+    0 1px 9px #002726;
+  color: #fff9e4eb;
+}
+#lucky-egg:not([data-mode="egg"]) #press,
+#lucky-egg:not([data-mode="gift"]) #pondIcon,
+#lucky-egg:not([data-mode="free"]) #refresh {
+  display: none;
+}
+#lucky-egg .intro,
+#controls {
+  transition: opacity 0.36s;
+  z-index: 1;
+}
+#lucky-egg .vanish {
+  opacity: 0;
+  pointer-events: none;
+}
+#lucky-egg[data-mode="egg"]:not([data-shape="egg"]) h1 {
+  font-size: clamp(28px, calc(6.7 * var(--unit)), 93px);
+  letter-spacing: 0.12em;
+}
+#lucky-egg #progress:not([hidden]) {
+  display: flex;
+  justify-content: center;
+  gap: 9px;
+  margin-bottom: max(7px, 1.35vh);
+}
+#progress i {
+  width: 9px;
+  height: 9px;
+  border: 1px solid #ffe4a7;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px #02251588;
+}
+#lucky-egg[data-shape="lotus"] #progress i {
+  border-radius: 90% 6% 80% 25%;
+  transform: rotate(-36deg);
+  width: 10px;
+  height: 12px;
+}
+#progress .filled {
+  background: #ffe099;
+  box-shadow: 0 0 8px #ffe097aa;
+}
+#lucky-egg[data-shape="lotus"] #progress .filled {
+  background: #ffab9c;
+}
+@media (max-height: 520px) {
+  #lucky-egg #progress:not([hidden]) {
+    display: none;
+  }
+}
+#lucky-egg[data-mode="gift"] #story {
+  margin: 0.5em 0 0;
+  letter-spacing: 0.1em;
+  line-height: 1.56;
+  max-width: min(88vw, 28em);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#lucky-egg[data-mode="gift"] #story::before,
+#lucky-egg[data-mode="gift"] #story::after {
+  display: none;
+}
+#loading {
+  position: absolute;
+  left: 50%;
+  top: 48%;
+  transform: translate(-50%, -50%);
+  text-align: center;
+  font:
+    22px Shan,
+    KaiTi,
+    serif;
+}
+#lucky-egg.busy .intro,
+#lucky-egg.busy #controls,
+#lucky-egg.busy #egg-audio,
+#lucky-egg.busy #egg-reset,
+#lucky-egg.committed header {
+  visibility: hidden;
+}
+@keyframes warm {
+  from {
+    opacity: 0.18;
+  }
+  to {
+    opacity: 0.95;
+  }
+}
+@media (max-aspect-ratio: 3/4) {
+  #lucky-egg .intro {
+    top: 14%;
+  }
+  #lucky-egg h1 {
+    font-size: clamp(43px, 13.6vw, 76px);
+  }
+  #story {
+    font-size: clamp(14px, 3.98vw, 23px);
+    margin-top: 0.58em;
+  }
+  #story::before,
+  #story::after {
+    width: 1.7em;
+  }
+  #cta {
+    font-size: clamp(17px, 4.6vw, 24px);
+    min-width: 10.4em;
+  }
+  #hint {
+    font-size: clamp(12px, 3.32vw, 17px);
+  }
+  #lucky-egg header {
+    left: 17px;
+    right: 17px;
+  }
+  #lucky-egg .tools {
+    gap: 9px;
+  }
+  #lucky-egg .tools button {
+    width: 38px;
+  }
+}
+@media (max-height: 570px) {
+  #lucky-egg .intro,
+  #lucky-egg[data-mode="gift"] .intro {
+    top: 3%;
+  }
+  #lucky-egg h1 {
+    font-size: 9vh;
+  }
+  #story {
+    font-size: clamp(12px, 3.3vh, 15px);
+    margin-top: 0.24em;
+    line-height: 1.4;
+  }
+  #cta {
+    font-size: 14px;
+    height: 2.7em;
+  }
+  #hint {
+    margin-top: 0.42em;
+    font-size: 11px;
+  }
+  #lucky-egg header {
+    top: 12px;
+  }
+  #lucky-egg .tools button {
+    width: 34px;
+  }
+  #lucky-egg .brand {
+    font-size: 23px;
+  }
+}
+@media (min-aspect-ratio: 3/5) and (max-aspect-ratio: 3/4) and (min-height: 571px) {
+  #lucky-egg .intro {
+    top: 10%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #cta::after {
+    animation: none;
+  }
+}
+#lucky-egg #egg-card {
+  aspect-ratio: auto;
+  width: auto;
+  padding: 0 0.95em;
+  font:
+    14px "Microsoft YaHei UI",
+    sans-serif;
+  border-radius: 24px;
+}
+#lucky-egg #controls:not(.vanish) :is(button, a) {
+  pointer-events: auto;
+}
+#lucky-egg #controls :is(button, a):not(#cta) {
+  display: inline-block;
+  color: #fff7dc;
+  font:
+    14px/1.4 "Microsoft YaHei UI",
+    sans-serif;
+  text-shadow: 0 1px 6px #002d25;
+  background: transparent;
+  text-decoration: none;
+  padding: 7px 12px;
+}
+#lucky-egg #controls :is(button, a):not(#cta):hover {
+  text-decoration: underline;
+}
+#egg-links,
+#egg-cancel {
+  margin-top: 6px;
+}
+#egg-copy {
+  border-right: 1px solid #ffefb56b;
+}
+#lucky-egg[data-mode="gift"] .intro {
+  top: max(10.8%, calc(var(--top) + 50px));
+}
+#lucky-egg[data-mode="gift"] h1 {
+  font-size: min(7.4vh, 11.7vw);
+}
+#lucky-egg[data-mode="gift"] .long {
+  font:
+    normal min(6.5vh, 5.3vw)/1.1 KaiTi,
+    "Songti SC",
+    serif;
+}
+#lucky-egg[data-mode="gift"] #hint {
+  letter-spacing: 0.04em;
+}
+#lucky-egg[data-purpose="receive"]:not([data-mode="gift"]) #egg-cancel {
+  display: none !important;
+}
+@media (max-height: 650px) {
+  #lucky-egg #controls {
+    bottom: max(2%, env(safe-area-inset-bottom));
+  }
+  #egg-links,
+  #egg-cancel {
+    margin-top: 0;
+  }
+  #hint {
+    margin-top: 0.43em;
+  }
+  #lucky-egg[data-mode="gift"] .intro {
+    top: max(9%, 53px);
+  }
+  #lucky-egg[data-mode="gift"] #story {
+    margin-top: 0.34em;
+    line-height: 1.4;
+  }
+}
+@media (max-width: 500px) {
+  #lucky-egg .tools {
+    gap: 6px;
+  }
+  #lucky-egg #egg-card {
+    font-size: 12px;
+    padding: 0 10px;
+  }
+  #lucky-egg #controls {
+    bottom: max(6%, env(safe-area-inset-bottom));
+  }
+  #lucky-egg[data-mode="gift"] #story {
+    font-size: min(4vw, 2.3vh);
+  }
+}
+@media (max-height: 480px) {
+  #lucky-egg #controls {
+    bottom: max(1%, env(safe-area-inset-bottom));
+  }
+  #lucky-egg[data-mode="gift"] #story {
+    font-size: 12px;
+  }
+  #lucky-egg #controls :is(button, a):not(#cta) {
+    font-size: 12px;
+    padding: 5px 10px;
+  }
+  #lucky-egg #cta {
+    height: 2.2em;
+  }
+  #lucky-egg header {
+    top: 8px;
+  }
+  #lucky-egg .tools {
+    gap: 6px;
+  }
+  #lucky-egg .tools button {
+    width: 31px;
+  }
+  #lucky-egg #egg-card {
+    font-size: 12px;
+  }
+  #lucky-egg[data-mode="gift"] .intro {
+    top: 11.5%;
+  }
+}
