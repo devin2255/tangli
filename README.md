@@ -2,15 +2,17 @@
 <h1 align="center">塘里</h1>
 <p align="center"><strong>在 Windows 桌面养一池鱼，看荷花开落，听雨落水面。</strong></p>
 <p align="center">
-  <a href="https://tangli-gifts-api.pages.dev/download/Tangli-v1.5.0-Setup.exe"><strong>下载 Windows 安装版</strong></a>
-  · <a href="https://tangli-gifts-api.pages.dev/download/Tangli-v1.5.0-Windows-x64.exe">便携版</a>
+  <a href="https://tangli-gifts-api.pages.dev/download/Tangli-v1.5.1-Setup.exe"><strong>下载 Windows 安装版</strong></a>
+  · <a href="https://tangli-gifts-api.pages.dev/download/Tangli-v1.5.1-Windows-x64.exe">便携版</a>
   · <a href="https://devin2255.github.io/tangli/download/">下载页</a>
-  · <a href="https://github.com/devin2255/tangli/releases/tag/v1.5.0">v1.5.0 更新说明</a>
+  · <a href="https://github.com/devin2255/tangli/releases/tag/v1.5.1">v1.5.1 更新说明</a>
 </p>
 
 ![塘里实际运行画面，雨点落在夏日池塘上，鱼群穿过荷叶间的水面](docs/screenshots/summer-rain.webp)
 
 按 `F11`，池塘就会铺到 Windows 桌面图标下面。平时让它随天气和时间变化，想互动时点一下水面投喂，也可以亲手画一条鱼放进去。
+
+**v1.5.1 更新** · 阴雨和下雪时，水下的卵石、细沙和水草也清晰可见。阳光亮纹随云层和日落隐去，雨滴落水时依然会漾起一圈圈涟漪。
 
 ## v1.5.0 · 一捏有鱼
 
@@ -25,7 +27,7 @@
 
 ## 从斜阳到月夜
 
-展开「池畔小记」，点击太阳图标，在「时间演示」里选择黎明、午后、斜阳或薄暮，或让池塘跟随时间自然变化。晴天的余晖从荷叶上慢慢退去，月影落进深青色的水里。雨雪、雾天和阴天会收起直射光与月影。
+展开「池畔小记」，点击太阳图标，在「时间演示」里选择黎明、午后、斜阳或薄暮，或让池塘跟随时间自然变化。晴天的余晖从荷叶上慢慢退去，月影落进深青色的水里。多云、阴天、雨雪和雾天会收起直射光与月影。
 
 | 夏日傍晚 | 满月之夜 |
 | --- | --- |

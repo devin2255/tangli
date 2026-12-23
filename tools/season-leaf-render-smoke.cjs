@@ -1,6 +1,6 @@
 "use strict";
 
-// Exercise the actual leaf drawing function using Chromium's canvas rules.
+// Exercise leaf and water rendering using Chromium's canvas rules.
 // The pond source is instrumented only in an isolated temporary test page.
 const { app, BrowserWindow, session } = require("electron");
 const fs = require("node:fs");
@@ -15,6 +15,45 @@ app.setPath("userData", path.join(temp, "profile"));
 if (process.argv.includes("--software")) app.disableHardwareAcceleration();
 
 const hook = `
+  window.__waterProbe = async function () {
+    await Promise.all([diffuseBed.decode(), sunlitBed.decode()]);
+    const previous = { W, H, ctx, bg, realistic };
+    try {
+      W = 1600; H = 900; realistic = true;
+      ctx = makeCanvas(W, H).getContext("2d");
+      const sources = [], draw = ctx.drawImage.bind(ctx);
+      ctx.drawImage = (image, ...args) => { sources.push(image); draw(image, ...args); };
+      const arc = PondLight.dayArc(1);
+      function render(effect, cloudy = false, hour = arc.noon) {
+        sources.length = 0;
+        drawLivingWater(1, PondLight.resolve(arc, hour, effect, 0.5, cloudy));
+      }
+      // Prime the sunny caches before switching to rain in the same window.
+      render("clear");
+      if (!sources.includes(sunlitWater) || !sources.includes(causticTile)) throw Error("Missing daytime light");
+      for (const effect of ["rain", "snow", "fog", "drizzle", "clear", "wind"]) {
+        render(effect, effect === "clear" || effect === "wind");
+        if (sources.length !== 1 || sources[0] !== diffuseWater) throw Error("Direct light under " + effect);
+      }
+      if (diffuseWater.width !== diffuseBed.naturalWidth || diffuseWater.height !== diffuseBed.naturalHeight) {
+        throw Error("The cloudy bed lost resolution");
+      }
+      // A blurred or flat replacement loses the fine contrast of the gravel.
+      const pixels = ctx.getImageData(240, 140, 300, 240).data;
+      let detail = 0;
+      for (let i = 5; i < pixels.length; i += 4) detail += Math.abs(pixels[i] - pixels[i - 4]);
+      detail /= pixels.length / 4;
+      render("clear", false, arc.night);
+      if (!sources.includes(diffuseWater) || sources.includes(sunlitWater)) throw Error("Sunlit bed at night");
+      realistic = false; bg = makeCanvas(20, 20);
+      render("rain");
+      if (sources.length !== 1 || sources[0] !== diffuseWater) throw Error("Sunlit fallback during rain");
+      return { width: diffuseWater.width, height: diffuseWater.height, detail };
+    } finally {
+      ({ W, H, ctx, bg, realistic } = previous);
+    }
+  };
+
   window.__seasonLeafProbe = function (weights, hasDry) {
     const previous = { ctx, dpr, realistic, snowLevel, seasonWeights, leafCacheBudget };
     const layer = makeCanvas(20, 20);
@@ -38,7 +77,7 @@ const source = fs.readFileSync(path.join(web, "pond.js"), "utf8");
 const marker = "  window.Pond = {";
 if (!source.includes(marker)) throw new Error("Cannot instrument the leaf renderer");
 fs.writeFileSync(path.join(temp, "pond.js"), source.replace(marker, hook + marker));
-const scripts = ["seasons.js", "fish-species.js", "fish-art.js", "fish-motion.js", "performance-governor.js", "boss-activity.js",
+const scripts = ["seasons.js", "pond-light.js", "fish-species.js", "fish-art.js", "fish-motion.js", "performance-governor.js", "boss-activity.js",
   "boss-dance.js", "boss-dance-rig.js", "pond-performance.js", "boss-character.js"];
 const html = "<!doctype html><meta charset=utf-8><base href=" + JSON.stringify(pathToFileURL(web + path.sep).href) + ">" +
   scripts.map((name) => `<script src=${JSON.stringify(name)}></script>`).join("") +
@@ -75,9 +114,10 @@ app.whenReady().then(async () => {
       const aboveOne = window.__seasonLeafProbe({ spring: 0, summer: 0, autumn: 0.0046113562755536585, winter: 0.9953886437244465 }, true);
       return { invisible, changes, overOne, aboveOne };
     })()`);
-    const ok = result.overOne > 0 && result.invisible === 0 && result.aboveOne.alpha === 255 &&
+    const water = await win.webContents.executeJavaScript("window.__waterProbe()");
+    const ok = water.detail > 1 && result.overOne > 0 && result.invisible === 0 && result.aboveOne.alpha === 255 &&
       result.aboveOne.appearance.alpha <= 1 && result.aboveOne.appearance.dry >= 0 && result.aboveOne.appearance.dry <= 1;
-    console.log(JSON.stringify({ ok, software: process.argv.includes("--software"), temp, ...result }));
+    console.log(JSON.stringify({ ok, software: process.argv.includes("--software"), temp, water, ...result }));
     if (win && !win.isDestroyed()) win.destroy();
     app.exit(ok ? 0 : 1);
   } catch (error) {

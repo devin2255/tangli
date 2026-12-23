@@ -18,6 +18,7 @@ test("time presets follow the selected season, retaining the clear morning and n
       assert.deepEqual(light.tint, [255, 255, 255]);
       assert.equal(light.wash, 0.68);
       assert.equal(light.sun, 1);
+      assert.equal(light.daylight, 1);
     }
     for (const band of ["first", "afternoon", "slant", "dusk", "twilight"]) {
       assert.equal(resolve(arc, arc[band === "first" ? "firstLight" : band], "clear", 0.5)[band], 1);
@@ -33,13 +34,26 @@ test("rain, drizzle, snow, fog and overcast skies admit only diffuse light, incl
       const light = resolve(arc, minute / 60, effect, 0.5, overcast);
       assert.equal(light.open, false);
       assert.equal(light.moon, null);
-      for (const key of ["sun", "first", "dawn", "afternoon", "slant", "dusk", "twilight"]) {
+      for (const key of ["daylight", "sun", "first", "dawn", "afternoon", "slant", "dusk", "twilight"]) {
         assert.equal(light[key], 0, effect + " at minute " + minute + " leaked " + key);
       }
       assert.equal(new Set(light.tint).size, 1);
     }
     assert.ok(resolve(arc, arc.noon, effect, 0.5, overcast).tint[0] >
       resolve(arc, arc.night, effect, 0.5, overcast).tint[0]);
+  }
+});
+
+test("the sunlit bed fades at the horizon and stays off throughout the night", () => {
+  const arc = dayArc(1);
+  for (const effect of ["clear", "wind"]) {
+    const exposure = hour => resolve(arc, hour, effect, 0.5).daylight;
+    assert.equal(exposure(arc.rise), 0);
+    assert.equal(exposure(arc.rise + 0.125), 0.5);
+    assert.equal(exposure(arc.noon), 1);
+    assert.equal(exposure(arc.set - 0.125), 0.5);
+    assert.equal(exposure(arc.set), 0);
+    assert.equal(exposure(arc.night), 0);
   }
 });
 

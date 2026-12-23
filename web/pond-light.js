@@ -73,7 +73,9 @@
     const late = after - dark;
     const open = !overcast && (effect === "clear" || effect === "wind");
     const direct = open ? (effect === "wind" ? 0.65 : 1) : 0;
-    const sun = direct * smooth(rise, rise + 0.25, hour) * (1 - smooth(set - 0.25, set, hour));
+    // Wind can dim the reflections without changing which bed is visible.
+    const daylight = open ? smooth(rise, rise + 0.25, hour) * (1 - smooth(set - 0.25, set, hour)) : 0;
+    const sun = direct * daylight;
     const moon = open && effect === "clear" && night > 0 ? moonAt(hour, phase, night) : null;
     const moonlight = moon ? moon.illum * moon.fade : 0;
     const bands = {
@@ -92,7 +94,7 @@
       }
     }
     return {
-      p, alt: Math.sin(p * Math.PI), night, open, sun, moon, deep, wash, tint,
+      p, alt: Math.sin(p * Math.PI), night, open, daylight, sun, moon, deep, wash, tint,
       // Desaturate the water before dimming the fish. Without a moon,
       // lift just the pond bed enough to keep silhouettes legible.
       bed: 1 - sunrise + after,

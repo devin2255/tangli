@@ -190,12 +190,13 @@
   }
 
   function applyAtmosphere() {
-    const code = report && report.current ? report.current.weather_code : 1;
+    const code = report && report.current ? report.current.weather_code : 0;
     const wind = report && report.current ? report.current.wind_speed_10m : 0;
     let effect = demo === "auto" ? weatherEffect(code) : demo;
     if (demo === "auto" && effect === "clear" && wind >= 32) effect = "wind";
     const temperature = report && report.current && report.current.temperature_2m;
-    Pond.setAtmosphere({ effect, overcast: demo === "auto" && code === 3, wind: demo === "wind" ? 40 : wind,
+    const overcast = demo === "auto" && [1, 2, 3].includes(code);
+    Pond.setAtmosphere({ effect, overcast, wind: demo === "wind" ? 40 : wind,
       tz: (place && place.tz) || "Asia/Shanghai", latitude: place ? place.lat : null,
       temperature: temperature == null ? null : Number(temperature) });
   }

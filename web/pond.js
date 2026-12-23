@@ -21,7 +21,7 @@
   let seasonCheckAt = 0;
 
   let canvas, ctx, W = 0, H = 0, dpr = 1;
-  let bg, tintedWater, diffuseWater, weatherTint;
+  let bg, sunlitWater, diffuseWater, weatherTint;
   let surface;
   let last = 0;
   let lastFrameWork = 0, leafCacheBudget = 0;
@@ -798,7 +798,8 @@
   }
 
   let bedPhoto = new Image();
-  let bedTex = new Image();
+  const sunlitBed = new Image();
+  const diffuseBed = new Image();
   let leafTexA = new Image();
   let leafTexB = new Image();
   let flowerTex = new Image();
@@ -830,7 +831,10 @@
   }
 
   whenPhoto(bedPhoto, "bed.jpg");
-  whenPhoto(bedTex, "pond-bed.jpg");
+  // Water has no bearing on the layout of the leaves. Loading it shouldn't
+  // rebuild the whole scene or reset accumulated snow.
+  diffuseBed.src = "pond-bed-diffuse.webp";
+  sunlitBed.src = "pond-bed.jpg";
   whenPhoto(leafTexA, "lotus-leaf.jpg");
   whenPhoto(leafTexB, "lotus-leaf-b.jpg");
   whenPhoto(flowerTex, "lotus-flower.jpg");
@@ -840,10 +844,21 @@
   budTex.src = "lotus-bud.png";
 
   function drawCovered(g, img, w, h) {
-    const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
-    const dw = img.naturalWidth * scale;
-    const dh = img.naturalHeight * scale;
+    const width = img.naturalWidth || img.width, height = img.naturalHeight || img.height;
+    const scale = Math.max(w / width, h / height);
+    const dw = width * scale, dh = height * scale;
     g.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+  }
+
+  // Grade each exposure once at source resolution. Crop straight into the
+  // device-scaled canvas, even after a resize or a change in display scale.
+  function tintBed(img, filter) {
+    if (!photoReady(img)) return null;
+    const layer = makeCanvas(img.naturalWidth, img.naturalHeight);
+    const g = layer.getContext("2d");
+    g.filter = filter;
+    g.drawImage(img, 0, 0);
+    return layer;
   }
 
   function cutMagenta(img) {
@@ -1124,40 +1139,27 @@
   }
 
   function bakeBackground() {
-    tintedWater = null;
-    diffuseWater = null;
-    bg = document.createElement("canvas");
-    bg.width = Math.max(1, W);
-    bg.height = Math.max(1, H);
-    const g = bg.getContext("2d");
-    g.fillStyle = "#2c4638";
-    g.fillRect(0, 0, W, H);
-    if (photoReady(bedTex) && photoReady(bedPhoto) && floraSprites()) {
-      drawCovered(g, bedTex, W, H);
+    bg = null;
+    pondBase = null;
+    if (photoReady(bedPhoto) && floraSprites()) {
       const layoutCanvas = makeCanvas(W, H);
       drawCovered(layoutCanvas.getContext("2d"), bedPhoto, W, H);
       const flowers = paintFlora(buildCover(layoutCanvas));
       cover = coverFromPaint(surface, flowers);
-      // The realistic water already contains no leaves, so the expensive
-      // inpainting used by the legacy photographic scene is unnecessary.
-      pondBase = null;
       installSoloLeaves();
       blooms = flowers.map((f) => {
         f.leaf = leafAt(f.x, f.y);
         return f;
       });
       realistic = true;
-      tintedWater = makeCanvas(W, H);
-      const water = tintedWater.getContext("2d");
-      water.filter = "hue-rotate(58deg) saturate(1.75) brightness(1.02)";
-      water.drawImage(bg, 0, 0, W, H);
       finishBake();
       return;
     }
     realistic = false;
     blooms = [];
     if (photoReady(bedPhoto)) {
-      drawCovered(g, bedPhoto, W, H);
+      bg = makeCanvas(W, H);
+      drawCovered(bg.getContext("2d"), bedPhoto, W, H);
       cover = buildCover(bg);
       surface = document.createElement("canvas");
       surface.width = bg.width;
@@ -3420,37 +3422,31 @@
     ctx.restore();
   }
 
-  // The bed photograph itself has sunlit caustics. Soften only that texture
-  // under cloud cover, once per background, never the fish or rain ripples.
-  function overcastBed(source) {
-    if (diffuseWater) return diffuseWater;
-    const scale = Math.min(1, 800 / Math.max(W, H));
-    diffuseWater = makeCanvas(W * scale, H * scale);
-    const g = diffuseWater.getContext("2d");
-    const { width, height } = diffuseWater;
-    // Retain dark stones against a diffuse base without restoring the bright mesh.
-    g.drawImage(source, 0, 0, width, height);
-    g.filter = "blur(4px) saturate(0.68) brightness(0.94)";
-    g.drawImage(source, 0, 0, width, height);
-    g.globalCompositeOperation = "darken";
-    g.filter = "saturate(0.68) brightness(1.03)";
-    g.drawImage(source, 0, 0, width, height);
-    return diffuseWater;
-  }
-
   function drawLivingWater(t, light) {
-    // The realistic pond background is already open water. Using the old
-    // inpainted cover here leaves blurry summer-leaf silhouettes in winter.
-    const src = realistic ? bg : (pondBase || bg);
-    if (!src) return;
-    if (realistic) {
-      const water = tintedWater || src;
-      ctx.drawImage(light.open ? water : overcastBed(water), 0, 0, W, H);
+    // Both the original photograph and the legacy backdrop contain a sun
+    // pattern. Never show either as a loading fallback under a closed sky.
+    if (realistic || !light.sun || !bg) {
+      if (light.sun) sunlitWater ||= tintBed(sunlitBed, "hue-rotate(58deg) saturate(1.75) brightness(1.02)");
+      const exposure = sunlitWater ? light.daylight : 0;
+      if (exposure < 1) {
+        diffuseWater ||= tintBed(diffuseBed, "hue-rotate(58deg) saturate(1.25) brightness(0.97)");
+        if (diffuseWater) drawCovered(ctx, diffuseWater, W, H);
+        else {
+          ctx.fillStyle = "#397e7e";
+          ctx.fillRect(0, 0, W, H);
+        }
+      }
+      if (exposure > 0) {
+        ctx.save();
+        ctx.globalAlpha = exposure;
+        drawCovered(ctx, sunlitWater, W, H);
+        ctx.restore();
+      }
       if (light.bed > 0) {
         ctx.save();
-        if (light.open) {
+        if (light.open && photoReady(diffuseBed)) {
           ctx.globalAlpha = 0.09 * light.bed;
-          ctx.drawImage(src, 0, 0, W, H);
+          drawCovered(ctx, diffuseBed, W, H);
         }
         ctx.globalCompositeOperation = "multiply";
         ctx.globalAlpha = light.bedShade;
@@ -3461,6 +3457,9 @@
       drawWaterSkin(t, light);
       return;
     }
+    const src = pondBase || bg;
+    const moving = leafS > 0.01 && pondBase && leafPieces.length;
+    ctx.drawImage(moving ? pondBase : bg, 0, 0, W, H);
     ctx.save();
     const band = 3;
     for (let y = 0; y < H; y += band) {
@@ -4122,12 +4121,8 @@
       if (weatherTint.style.opacity !== opacity) weatherTint.style.opacity = opacity;
     }
     ctx.clearRect(0, 0, W, H);
-    const moving = leafS > 0.01 && pondBase && leafPieces.length;
-    if (bg) {
-      if (!realistic) ctx.drawImage(moving ? pondBase : bg, 0, 0, W, H);
-      drawLivingWater(t, light);
-      drawSeasonWater(light);
-    }
+    drawLivingWater(t, light);
+    drawSeasonWater(light);
 
     if (!realistic && light.sun > 0) {
       ctx.save();

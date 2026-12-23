@@ -7,7 +7,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 
-test("autumn and winter leaves remain visible during real canvas rendering",
+test("canvas keeps seasonal leaves visible and the shaded pond bed sharp without sunlight",
   { skip: process.platform !== "win32", timeout: 90000 }, () => {
     const electron = require("electron"), runner = path.resolve(__dirname, "..", "tools", "season-leaf-render-smoke.cjs");
     for (const software of [false, true]) {
@@ -23,6 +23,7 @@ test("autumn and winter leaves remain visible during real canvas rendering",
         assert.ok(report.overOne > 0, "The test must exercise floating-point overflow");
         assert.equal(report.invisible, 0);
         assert.equal(report.changes, 0);
+        assert.ok(report.water.width > 800 && report.water.detail > 1);
       } finally {
         if (report?.temp && fs.existsSync(report.temp)) {
           const tempBase = fs.realpathSync(os.tmpdir()), target = fs.realpathSync(report.temp);

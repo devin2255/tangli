@@ -40,9 +40,9 @@ button { cursor: pointer; }
   transition: background 700ms ease;
 }
 #tint.rain { background: radial-gradient(ellipse at 50% 40%, rgba(40, 70, 84, 0.18), rgba(24, 44, 58, 0.36)); }
-#tint.drizzle { background: rgba(190, 198, 190, 0.14); }
-#tint.snow { background: rgba(226, 234, 238, 0.22); }
-#tint.fog { background: rgba(236, 240, 236, 0.28); }
+#tint.drizzle { background: rgba(190, 198, 190, 0.09); }
+#tint.snow { background: rgba(226, 234, 238, 0.15); }
+#tint.fog { background: radial-gradient(ellipse at center, rgba(236, 240, 236, 0.13), rgba(236, 240, 236, 0.29)); }
 #tint.wind { background: rgba(120, 150, 140, 0.06); }
 #tint.clear { background: transparent; }
 
